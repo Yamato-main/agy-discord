@@ -38,3 +38,18 @@ to Discord or change normal Agy settings. A failure retains its evidence and
 exits nonzero; no uncertain prompt is retried. The stdio route uses a token-free
 forwarder over a private Unix socket. Use `--transport http` to exercise the
 authenticated loopback HTTP alternative against the same checks.
+
+## Local code graph
+
+Graphify is optional development tooling. Initialize the graph with the Graphify
+skill, then enable automatic updates for each clone:
+
+```sh
+graphify hook install
+graphify hook status
+```
+
+Query it with `graphify query "your codebase question"`. Generated files live in
+the ignored `graphify-out/` directory. Hooks refresh committed code without model
+calls; refresh document changes with the Graphify skill. Agent freshness guidance
+is in [AGENTS.md](AGENTS.md).

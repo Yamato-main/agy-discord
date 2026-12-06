@@ -16,3 +16,4 @@ state/
 logs/
 launchd/*.plist
 probes/receipts/
+graphify-out

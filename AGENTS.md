@@ -16,3 +16,8 @@
   rather than copying it; update or remove obsolete guidance rather than
   appending another account. Do not maintain field lists, file catalogs,
   control-flow narratives, or PR summaries there.
+
+- Use the Graphify skill for codebase questions when `graphify-out/graph.json`
+  exists. Before relying on it, use the skill's incremental detection against its
+  manifest. Local Git hooks refresh committed code; uncommitted edits and document
+  changes still need a skill refresh. Keep graph artifacts local.
