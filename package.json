@@ -8,7 +8,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "probe:transport": "node probes/transport.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.12.1",

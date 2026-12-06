@@ -20,3 +20,19 @@ npm test
 ```
 
 The tests use synthetic actions. They do not start Agy or connect to Discord.
+
+## Live transport check
+
+On macOS with a signed-in Agy CLI, run:
+
+```sh
+npm run probe:transport -- --agy /absolute/path/to/agy --output /absolute/path/outside-checkout/new-run
+```
+
+The output directory must be new, with an existing parent. The check creates two
+native test sessions and sends three small Gemini 4 Hydrogen prompts at Low
+effort. It rotates the local MCP endpoint twice, checks orderly shutdown, and
+kills its own test client to check immediate restart. It records session IDs,
+synthetic effects, and process ownership outside the checkout. It does not connect
+to Discord or change normal Agy settings. A failure retains its evidence and
+exits nonzero; no uncertain prompt is retried.
