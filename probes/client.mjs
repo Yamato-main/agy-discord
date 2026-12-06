@@ -46,9 +46,26 @@ export async function withAgy({ command = 'agy', args = ['acp'], cwd,
     } });
   };
   const child = spawn(command, args, { cwd, env: childEnvironment(), stdio: ['pipe', 'pipe', 'pipe'] });
-  child.stderr.on('data', chunk => record('stderr', { text: chunk.toString().slice(0, 4096) }));
+  let stderrLine = '', oversized = false;
+  const flushStderr = () => {
+    if (oversized) record('stderr', { text: '[oversized stderr line omitted]\n' });
+    else if (stderrLine) record('stderr', { text: stderrLine });
+    stderrLine = ''; oversized = false;
+  };
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', text => {
+    for (const part of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+      if (!oversized) {
+        if (stderrLine.length + part.length > 65536) { stderrLine = ''; oversized = true; }
+        else stderrLine += part;
+      }
+      if (part.endsWith('\n')) flushStderr();
+    }
+  });
+  child.stderr.on('end', flushStderr);
   await once(child, 'spawn');
   const exited = once(child, 'exit');
+  const closed = once(child, 'close');
   record('process', { event: 'spawn', pid: child.pid, command, args, cwd });
   const outputTap = tap('out');
   const outgoing = outputTap.readable.pipeTo(Writable.toWeb(child.stdin)).catch(() => {});
@@ -68,7 +85,7 @@ export async function withAgy({ command = 'agy', args = ['acp'], cwd,
     connection.close();
     child.stdin.end();
     let grace;
-    await Promise.race([exited, new Promise(resolve => { grace = setTimeout(resolve, 2000); })]);
+    await Promise.race([exited, new Promise(resolve => { grace = setTimeout(resolve, 10_000); })]);
     clearTimeout(grace);
     if (child.exitCode === null && child.signalCode === null) {
       record('process', { event: 'termination_required', pid: child.pid });
@@ -79,6 +96,7 @@ export async function withAgy({ command = 'agy', args = ['acp'], cwd,
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
       await exited;
     }
+    await closed;
     await outgoing;
     record('process', { event: 'exit', pid: child.pid, exitCode: child.exitCode, signal: child.signalCode });
   }

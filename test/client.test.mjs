@@ -57,3 +57,15 @@ test('a deadline closes a stalled probe without retrying its request', async () 
   }), /outcome uncertain/);
   assert.equal(outgoing.filter(e=>e.method==='initialize').length,1);
 });
+
+test('stderr redaction survives credentials split between writes', async () => {
+  const secret = 'AIza' + 'b'.repeat(35);
+  const events = [];
+  const received = Promise.withResolvers();
+  const script = `process.stdin.resume(); process.stderr.write(${JSON.stringify(secret.slice(0,12))}); setTimeout(()=>process.stderr.write(${JSON.stringify(secret.slice(12)+'\n')}),20);`;
+  await withAgy({command:process.execPath,args:['-e',script],cwd:process.cwd(),onEvent:e=>{
+    events.push(e);
+    if (events.filter(e=>e.direction==='stderr').map(e=>e.text).join('').includes('\n')) received.resolve();
+  }}, async () => { await received.promise; });
+  assert.ok(!events.filter(e=>e.direction==='stderr').map(e=>e.text).join('').includes(secret));
+});
