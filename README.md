@@ -26,7 +26,7 @@ The tests use synthetic actions. They do not start Agy or connect to Discord.
 On macOS with a signed-in Agy CLI, run:
 
 ```sh
-npm run probe:transport -- --agy /absolute/path/to/agy --output /absolute/path/outside-checkout/new-run
+npm run probe:transport -- --transport stdio --agy /absolute/path/to/agy --output /absolute/path/outside-checkout/new-run
 ```
 
 The output directory must be new, with an existing parent. The check creates two
@@ -35,4 +35,6 @@ effort. It rotates the local MCP endpoint twice, checks orderly shutdown, and
 kills its own test client to check immediate restart. It records session IDs,
 synthetic effects, and process ownership outside the checkout. It does not connect
 to Discord or change normal Agy settings. A failure retains its evidence and
-exits nonzero; no uncertain prompt is retried.
+exits nonzero; no uncertain prompt is retried. The stdio route uses a token-free
+forwarder over a private Unix socket. Use `--transport http` to exercise the
+authenticated loopback HTTP alternative against the same checks.

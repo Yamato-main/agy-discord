@@ -2,6 +2,10 @@ import { appendFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { withAgy, sanitizeEvent } from './client.mjs';
 
+const abandoned = () => process.exit(1);
+process.once('disconnect', abandoned);
+if (process.send) process.send({ event: 'loaded' });
+
 process.once('message', async ({ command, workspace, output, label, descriptor, sessionIds }) => {
   const stop = Promise.withResolvers();
   process.once('message', message => { if (message.command === 'stop') stop.resolve(); });
@@ -39,10 +43,12 @@ process.once('message', async ({ command, workspace, output, label, descriptor, 
       process.send({ event: 'complete', result });
       await stop.promise;
     });
+    process.off('disconnect', abandoned);
     process.disconnect();
   } catch (error) {
     if (process.connected) process.send(sanitizeEvent({ event: 'failed', message: error.message, code: error.code }));
     process.exitCode = 1;
+    process.off('disconnect', abandoned);
     if (process.connected) process.disconnect();
   }
 });
