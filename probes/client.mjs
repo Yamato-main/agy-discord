@@ -1,0 +1,85 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { Readable, Writable } from 'node:stream';
+import { client, ndJsonStream } from '@agentclientprotocol/sdk';
+
+export function childEnvironment(source = process.env) {
+  return Object.fromEntries(Object.entries(source).filter(([key]) =>
+    ['HOME', 'PATH', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG'].includes(key) || key.startsWith('LC_')));
+}
+
+export function sanitizeEvent(value) {
+  if (value?.params?.update?.sessionUpdate === 'agent_thought_chunk') return null;
+  if (typeof value === 'string') return value
+    .replace(/Bearer\s+[^\s"']+/gi, 'Bearer [REDACTED]')
+    .replace(/AIza[0-9A-Za-z_-]{35}/g, '[REDACTED]');
+  if (Array.isArray(value)) return value.map(sanitizeEvent);
+  if (!value || typeof value !== 'object') return value;
+  if (/authorization|cookie|api.?key/i.test(value.name ?? '')) return { name: value.name, value: '[REDACTED]' };
+  return Object.fromEntries(Object.entries(value).map(([key, item]) =>
+    [key, /authorization|token|password|secret|credential|cookie|api.?key/i.test(key) ? '[REDACTED]' : sanitizeEvent(item)]));
+}
+
+export async function withAgy({ command = 'agy', args = ['acp'], cwd,
+  onEvent = () => {}, onUpdate = () => {}, requestPermission = async () => ({ outcome: { outcome: 'cancelled' } }),
+  timeoutMs = 180_000 }, run) {
+  const started = performance.now();
+  const record = (direction, message) => {
+    const safe = sanitizeEvent(message);
+    if (safe !== null) onEvent({ time: new Date().toISOString(), monotonicMs: performance.now() - started, direction, ...safe });
+  };
+  const tap = direction => {
+    let pending = '';
+    const decoder = new TextDecoder();
+    return new TransformStream({ transform(chunk, controller) {
+      pending += decoder.decode(chunk, { stream: true });
+      let index;
+      while ((index = pending.indexOf('\n')) >= 0) {
+        const line = pending.slice(0, index);
+        pending = pending.slice(index + 1);
+        if (line.trim()) {
+          try { record(direction, JSON.parse(line)); }
+          catch { record(direction, { event: 'non_json_line', bytes: Buffer.byteLength(line) }); }
+        }
+      }
+      controller.enqueue(chunk);
+    } });
+  };
+  const child = spawn(command, args, { cwd, env: childEnvironment(), stdio: ['pipe', 'pipe', 'pipe'] });
+  child.stderr.on('data', chunk => record('stderr', { text: chunk.toString().slice(0, 4096) }));
+  await once(child, 'spawn');
+  const exited = once(child, 'exit');
+  record('process', { event: 'spawn', pid: child.pid, command, args, cwd });
+  const outputTap = tap('out');
+  const outgoing = outputTap.readable.pipeTo(Writable.toWeb(child.stdin)).catch(() => {});
+  const stream = ndJsonStream(outputTap.writable, Readable.toWeb(child.stdout).pipeThrough(tap('in')));
+  const connection = client({ name: 'agy-discord-probe', version: '0.0.0' })
+    .onNotification('session/update', ctx => onUpdate(ctx.params))
+    .onRequest('session/request_permission', ctx => requestPermission(ctx.params, ctx.requestId))
+    .connect(stream);
+  let timer;
+  try {
+    return await Promise.race([
+      run(connection.agent, child),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Probe deadline exceeded; outcome uncertain')), timeoutMs); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    connection.close();
+    child.stdin.end();
+    let grace;
+    await Promise.race([exited, new Promise(resolve => { grace = setTimeout(resolve, 2000); })]);
+    clearTimeout(grace);
+    if (child.exitCode === null && child.signalCode === null) {
+      record('process', { event: 'termination_required', pid: child.pid });
+      child.kill('SIGTERM');
+      let force;
+      await Promise.race([exited, new Promise(resolve => { force = setTimeout(resolve, 2000); })]);
+      clearTimeout(force);
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await exited;
+    }
+    await outgoing;
+    record('process', { event: 'exit', pid: child.pid, exitCode: child.exitCode, signal: child.signalCode });
+  }
+}
