@@ -2,11 +2,8 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import { client, ndJsonStream } from '@agentclientprotocol/sdk';
-
-export function childEnvironment(source = process.env) {
-  return Object.fromEntries(Object.entries(source).filter(([key]) =>
-    ['HOME', 'PATH', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG'].includes(key) || key.startsWith('LC_')));
-}
+import { childEnvironment } from '../src/processes.mjs';
+export { childEnvironment };
 
 export function sanitizeEvent(value) {
   if (value?.params?.update?.sessionUpdate === 'agent_thought_chunk') return null;

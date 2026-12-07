@@ -1,0 +1,92 @@
+import { once } from 'node:events';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client, GatewayIntentBits, Partials, Events, ChannelType } from 'discord.js';
+import { loadConfig } from './config.mjs';
+import { State } from './state.mjs';
+import { Native } from './native.mjs';
+import { Conversation } from './conversation.mjs';
+import { messageOptions } from './output.mjs';
+
+export async function startApplication(config, { discord, log = text => console.error(text) } = {}) {
+  const state = new State(config);
+  const bot = discord ?? new Client({
+    intents: [GatewayIntentBits.DirectMessages], partials: [Partials.Channel],
+    allowedMentions: { parse: [], repliedUser: false }, rest: { retries: 0, timeout: 15000 },
+  });
+  let dm, native, conversation, stopPromise, stopping = false, stage = 'Discord login';
+  const startup = new AbortController();
+  const notice = async text => {
+    if (!dm) return false;
+    try { await dm.send(messageOptions(text)); return true; }
+    catch { log('Owner DM status delivery failed.'); return false; }
+  };
+  const signal = () => { void stop('Application stopping. Submitted work may have an uncertain outcome; it will not be retried.'); };
+  process.once('SIGINT', signal); process.once('SIGTERM', signal);
+  function stop(reason = 'Application stopped.', failed = false) {
+    return stopPromise ??= (async () => {
+      stopping = true; startup.abort(); conversation?.stop();
+      if (failed) process.exitCode = 1;
+      log(reason);
+      void notice(reason);
+      let clean = true;
+      try { await native?.close(); }
+      catch { clean = false; process.exitCode = 1; log('Owned Agy process cleanup could not be verified. The application lock is retained.'); }
+      await conversation?.idle();
+      try { await bot.destroy(); }
+      catch { log('Discord shutdown reported an error.'); }
+      finally {
+        state.close({ keepLock: !clean });
+        process.removeListener('SIGINT', signal); process.removeListener('SIGTERM', signal);
+      }
+      log(clean ? 'Stopped; tracked Agy processes cleaned up.' : 'Stopped with an unresolved process cleanup failure.');
+    })();
+  }
+  bot.on(Events.Error, () => log('Discord reported a connection error.'));
+  bot.on(Events.ShardDisconnect, () => {
+    if (!stopping) { log('Discord Gateway disconnected; waiting for SDK reconnect.'); void notice('Discord connection interrupted. Previously submitted Agy input will not be replayed.'); }
+  });
+  bot.on(Events.ShardResume, () => { if (!stopping) void notice('Discord reconnected. Existing message IDs remain deduplicated.'); });
+  bot.on(Events.Invalidated, () => { void stop('Discord session invalidated. Restart the application; no input will be replayed.', true); });
+  try {
+    const ready = once(bot, Events.ClientReady, { signal: startup.signal });
+    await Promise.all([bot.login(config.token), ready]);
+    if (stopping) throw new Error('Startup interrupted.');
+    if (!bot.user?.bot) throw new Error('A Discord bot account is required.');
+    stage = 'ledger bot binding'; state.bindBot(bot.user.id);
+    stage = 'owner DM setup'; dm = await bot.users.createDM(config.ownerId);
+    if (stopping) throw new Error('Startup interrupted.');
+    if (dm.type !== ChannelType.DM || dm.recipient?.id !== config.ownerId) throw new Error('Owner DM validation failed.');
+    await notice('Starting Agy. Wait for the ready message before sending a task.');
+    if (stopping) throw new Error('Startup interrupted.');
+    stage = 'Agy startup';
+    native = new Native(config, state, {
+      onText: text => conversation?.onText(text), onPermission: () => conversation?.onPermission(),
+      onLoss: () => { void stop('Agy connection lost. Submitted input has an uncertain outcome and will not be retried.', true); },
+    });
+    conversation = new Conversation({ ownerId: config.ownerId, state, native,
+      onFatal: () => { void stop('Conversation stopped after an uncertain submission or delivery failure. Restart to resume the saved session.', true); } });
+    await native.start();
+    if (stopping) throw new Error('Startup interrupted.');
+    bot.on(Events.MessageCreate, message => { void conversation.accept(message); });
+    if (state.recovered && await notice(`${state.recovered} earlier input(s) have incomplete or uncertain outcomes. None were replayed.`)) {
+      if (!stopping) state.acknowledgeRecovery();
+    }
+    if (stopping) throw new Error('Startup interrupted.');
+    await notice(`Ready for owner text DMs. ${state.sessionId ? 'Resumed the saved Agy conversation.' : 'A new Agy conversation will be created on first use.'} Permission requests are rejected; native Agy retains its normal host access.`);
+    if (stopping) throw new Error('Startup interrupted.');
+    log('Ready for owner DMs.');
+    return { state, native, conversation, stop };
+  } catch (error) {
+    // SDK errors can include request data. Only our own native/binding errors reach the owner.
+    const detail = stage === 'Agy startup' || stage === 'ledger bot binding' ? ' ' + error.message : '';
+    const message = `Startup failed during ${stage}.${detail}`;
+    await stop(message);
+    throw new Error(message);
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try { await startApplication(loadConfig()); }
+  catch (error) { console.error(error.message); process.exitCode = 1; }
+}

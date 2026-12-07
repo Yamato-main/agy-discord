@@ -1,0 +1,81 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { startApplication } from '../src/main.mjs';
+
+class DiscordFixture extends EventEmitter {
+  constructor() {
+    super(); this.user = { id: '303', bot: true }; this.deliveries = [];
+    this.channel = { type: 1, recipient: { id: '101' }, send: async options => {
+      this.deliveries.push(options);
+      return { edit: async next => { this.deliveries.push(next); } };
+    } };
+    this.users = { createDM: async () => this.channel };
+  }
+  async login() { this.emit('clientReady', this); }
+  async destroy() { this.destroyed = true; }
+  message(id, content) { return { id, channelId: '900', guildId: null, content,
+    author: { id: '101', bot: false }, attachments: new Map(), channel: this.channel }; }
+}
+
+test('application wiring streams owner DMs and resumes one conversation across an orderly restart', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'discord-app-'));
+  const agy = join(root, 'agy.mjs');
+  writeFileSync(agy, `#!${process.execPath}\nimport ${JSON.stringify(new URL('./fixtures/conversation-agent.mjs', import.meta.url).href)};\n`, { mode: 0o700 });
+  const config = { ownerId: '101', workspace: root, stateDir: join(root, 'state'), agy, token: 'synthetic' };
+  let client = new DiscordFixture(), app;
+  try {
+    app = await startApplication(config, { discord: client, log: () => {} });
+    const first = client.message('901', 'REMEMBER_CEDAR');
+    client.emit('messageCreate', first); client.emit('messageCreate', first);
+    const unauthorized = client.message('902', 'unauthorized'); unauthorized.author.id = '202';
+    client.emit('messageCreate', unauthorized);
+    await app.conversation.idle();
+    assert.equal(app.state.status('901'), 'completed');
+    assert.equal(app.state.status('902'), undefined);
+    const saved = app.state.sessionId;
+    await app.stop(); assert.equal(client.destroyed, true);
+    client = new DiscordFixture();
+    app = await startApplication(config, { discord: client, log: () => {} });
+    assert.equal(app.state.sessionId, saved);
+    client.emit('messageCreate', client.message('903', 'RECALL'));
+    await app.conversation.idle();
+    assert.ok(client.deliveries.some(d => d.content === 'CEDAR'));
+    const prompts = readFileSync(join(root, 'requests.ndjson'), 'utf8').trim().split('\n').map(JSON.parse).filter(r => r.method === 'session/prompt');
+    assert.equal(prompts.length, 2);
+    assert.ok(client.deliveries.every(d => d.allowedMentions.parse.length === 0));
+  } finally { await app?.stop(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test('Discord startup failure cleans up its ledger and does not log the token', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'discord-app-failure-'));
+  const client = new DiscordFixture(), logs = [];
+  client.login = async () => { throw new Error('synthetic-secret-do-not-log'); };
+  client.destroy = async () => { client.destroyed = true; throw new Error('SDK teardown failure'); };
+  try {
+    await assert.rejects(startApplication({ ownerId: '101', workspace: root, stateDir: join(root, 'state'), agy: process.execPath, token: 'synthetic-secret-do-not-log' },
+      { discord: client, log: text => logs.push(text) }));
+    assert.equal(client.destroyed, true);
+    assert.equal(existsSync(join(root, 'state', 'application.lock')), false);
+    assert.ok(!logs.join('').includes('synthetic-secret-do-not-log'));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('shutdown during owner DM setup cannot start a native process afterward', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'discord-startup-stop-'));
+  const client = new DiscordFixture(); let release;
+  client.users.createDM = () => new Promise(resolve => { release = resolve; });
+  const agy = join(root, 'agy.mjs');
+  writeFileSync(agy, `#!${process.execPath}\nimport ${JSON.stringify(new URL('./fixtures/conversation-agent.mjs', import.meta.url).href)};\n`, { mode: 0o700 });
+  const starting = startApplication({ ownerId: '101', workspace: root, stateDir: join(root, 'state'), agy, token: 'synthetic' }, { discord: client, log: () => {} });
+  const rejected = assert.rejects(starting, /Startup/);
+  await new Promise(resolve => setImmediate(resolve));
+  process.emit('SIGTERM'); await new Promise(resolve => setImmediate(resolve));
+  release(client.channel); await rejected;
+  assert.equal(existsSync(join(root, 'requests.ndjson')), false);
+  assert.equal(existsSync(join(root, 'state', 'application.lock')), false);
+  rmSync(root, { recursive: true, force: true });
+});

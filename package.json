@@ -5,13 +5,15 @@
   "type": "module",
   "description": "A Discord interface for a native Antigravity CLI agent",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "scripts": {
+    "start": "node src/main.mjs",
     "test": "node --test test/*.test.mjs",
     "probe:transport": "node probes/transport.mjs"
   },
   "dependencies": {
+    "discord.js": "14.28.1",
     "@agentclientprotocol/sdk": "2.12.1",
     "@modelcontextprotocol/sdk": "1.32.2",
     "zod": "4.6.6"

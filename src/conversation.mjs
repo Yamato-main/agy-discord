@@ -1,0 +1,59 @@
+import { ChannelType } from 'discord.js';
+import { TextStream, messageOptions } from './output.mjs';
+
+export function isOwnerDM(message, ownerId) {
+  return message.guildId === null && message.channel?.type === ChannelType.DM &&
+    message.author?.id === ownerId && !message.author.bot && !message.webhookId;
+}
+
+export class Conversation {
+  constructor({ ownerId, state, native, onFatal = () => {} }) {
+    Object.assign(this, { ownerId, state, native, onFatal });
+    this.tail = Promise.resolve();
+  }
+  accept(message) {
+    if (this.stopped || !isOwnerDM(message, this.ownerId)) return Promise.resolve(false);
+    if (!/^\d+$/.test(message.id) || !/^\d+$/.test(message.channelId)) return Promise.resolve(false);
+    try { if (!this.state.claim(message.id, message.channelId)) return Promise.resolve(false); }
+    catch { this.stop(); this.onFatal(); return Promise.resolve(false); }
+    const input = { id: message.id, channelId: message.channelId, content: message.content,
+      channel: message.channel, hasAttachments: Boolean(message.attachments?.size) };
+    const task = this.tail.then(() => this.run(input));
+    this.tail = task.catch(() => { this.stop(); this.onFatal(); });
+    return this.tail;
+  }
+  async run(message) {
+    if (this.stopped) { this.state.setStatus(message.id, 'interrupted'); return; }
+    const { id, content, channel } = message;
+    if (!content?.trim() || content.length > 4000 || message.hasAttachments) {
+      this.state.setStatus(id, 'interrupted');
+      await channel.send(messageOptions('This milestone accepts text-only DMs up to 4,000 characters. Send the text again without attachments.'));
+      return;
+    }
+    const output = new TextStream(channel);
+    this.active = { output, permissionDenied: false };
+    let completed = false;
+    try {
+      // Persist before the RPC write. An error from this point cannot justify a second submission.
+      this.state.setStatus(id, 'submitted');
+      await this.native.prompt(`Audience: the configured owner's one-to-one Discord DM.\nOrigin: ${JSON.stringify({ channel_id: message.channelId, guild_id: null, message_id: id })}\n\nOwner message:\n${content}`);
+      completed = true;
+      if (this.active.permissionDenied) output.append('\n\nThe requested operation could not proceed with this adapter\'s approval: its permission request was rejected.');
+      if (!output.text.trim()) output.append('Agy finished without visible assistant text.');
+      await output.finish();
+      this.state.setStatus(id, 'completed');
+    } catch {
+      this.state.setStatus(id, completed ? 'delivery_failed' : 'uncertain');
+      this.stop();
+      await output.finish().catch(() => {});
+      await channel.send(messageOptions(completed ?
+        'Agy completed, but Discord delivery could not be confirmed. The input and response will not be retried.' :
+        'The Agy connection was interrupted. This input has an uncertain outcome and will not be retried. Restart the application to resume the saved conversation.')).catch(() => {});
+      this.onFatal();
+    } finally { this.active = undefined; }
+  }
+  onText(text) { this.active?.output.append(text); }
+  onPermission() { if (this.active) this.active.permissionDenied = true; }
+  stop() { this.stopped = true; }
+  idle() { return this.tail; }
+}
