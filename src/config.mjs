@@ -7,6 +7,10 @@ export function loadConfig(env = process.env) {
   if (!/^[1-9]\d{0,19}$/.test(ownerId ?? '') || BigInt(ownerId) > 18446744073709551615n) {
     throw new Error('DISCORD_OWNER_ID must be a Discord user ID.');
   }
+  const guildId = env.DISCORD_GUILD_ID || undefined;
+  if (guildId && (!/^[1-9]\d{0,19}$/.test(guildId) || BigInt(guildId) > 18446744073709551615n)) {
+    throw new Error('DISCORD_GUILD_ID must be a Discord server ID.');
+  }
   function localPath(key, kind) {
     const value = env[key];
     if (!value || !isAbsolute(value)) throw new Error(`${key} must be an absolute path.`);
@@ -32,5 +36,5 @@ export function loadConfig(env = process.env) {
   if (!token || token.length > 512 || /\s/.test(token)) throw new Error('The local Discord token must be nonempty and contain no whitespace.');
   const stateDir = env.AGY_DISCORD_STATE_DIR ?? join(homedir(), '.local', 'state', 'agy-discord');
   if (!isAbsolute(stateDir)) throw new Error('AGY_DISCORD_STATE_DIR must be an absolute path.');
-  return { ownerId, workspace, agy, stateDir, token };
+  return { ownerId, guildId, workspace, agy, stateDir, token };
 }

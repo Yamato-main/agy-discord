@@ -7,16 +7,20 @@ export function isOwnerDM(message, ownerId) {
 }
 
 export class Conversation {
-  constructor({ ownerId, state, native, onFatal = () => {} }) {
-    Object.assign(this, { ownerId, state, native, onFatal });
+  constructor({ ownerId, guildId, botId, state, native, onFatal = () => {} }) {
+    Object.assign(this, { ownerId, guildId, botId, state, native, onFatal });
     this.tail = Promise.resolve();
   }
   accept(message) {
-    if (this.stopped || !isOwnerDM(message, this.ownerId)) return Promise.resolve(false);
+    const serverInput = Boolean(this.guildId && this.botId && message.guildId === this.guildId &&
+      message.author?.id === this.ownerId && !message.author.bot && !message.webhookId &&
+      [ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.PublicThread, ChannelType.PrivateThread, ChannelType.AnnouncementThread].includes(message.channel?.type) &&
+      message.mentions?.users?.has(this.botId) && new RegExp(`<@!?${this.botId}>`).test(message.content));
+    if (this.stopped || !(isOwnerDM(message, this.ownerId) || serverInput)) return Promise.resolve(false);
     if (!/^\d+$/.test(message.id) || !/^\d+$/.test(message.channelId)) return Promise.resolve(false);
     try { if (!this.state.claim(message.id, message.channelId)) return Promise.resolve(false); }
     catch { this.stop(); this.onFatal(); return Promise.resolve(false); }
-    const input = { id: message.id, channelId: message.channelId, content: message.content,
+    const input = { id: message.id, guildId: message.guildId, channelId: message.channelId, content: message.content,
       channel: message.channel, hasAttachments: Boolean(message.attachments?.size) };
     const task = this.tail.then(() => this.run(input));
     this.tail = task.catch(() => { this.stop(); this.onFatal(); });
@@ -27,7 +31,7 @@ export class Conversation {
     const { id, content, channel } = message;
     if (!content?.trim() || content.length > 4000 || message.hasAttachments) {
       this.state.setStatus(id, 'interrupted');
-      await channel.send(messageOptions('This milestone accepts text-only DMs up to 4,000 characters. Send the text again without attachments.'));
+      await channel.send(messageOptions('This milestone accepts text-only messages up to 4,000 characters. Send the text again without attachments.'));
       return;
     }
     const output = new TextStream(channel);
@@ -36,7 +40,7 @@ export class Conversation {
     try {
       // Persist before the RPC write. An error from this point cannot justify a second submission.
       this.state.setStatus(id, 'submitted');
-      await this.native.prompt(`Audience: the configured owner's one-to-one Discord DM.\nOrigin: ${JSON.stringify({ channel_id: message.channelId, guild_id: null, message_id: id })}\n\nOwner message:\n${content}`);
+      await this.native.prompt(`Audience: ${message.guildId ? 'a shared Discord server channel; other members can read the reply. Do not disclose private DM content unless the owner explicitly requests it here.' : "the configured owner's one-to-one Discord DM."}\nOrigin: ${JSON.stringify({ channel_id: message.channelId, guild_id: message.guildId, message_id: id })}\n\nOwner message:\n${content}`);
       completed = true;
       if (this.active.permissionDenied) output.append('\n\nThe requested operation could not proceed with this adapter\'s approval: its permission request was rejected.');
       if (!output.text.trim()) output.append('Agy finished without visible assistant text.');

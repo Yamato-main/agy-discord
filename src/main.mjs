@@ -11,7 +11,7 @@ import { messageOptions } from './output.mjs';
 export async function startApplication(config, { discord, log = text => console.error(text) } = {}) {
   const state = new State(config);
   const bot = discord ?? new Client({
-    intents: [GatewayIntentBits.DirectMessages], partials: [Partials.Channel],
+    intents: [GatewayIntentBits.DirectMessages, ...(config.guildId ? [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages] : [])], partials: [Partials.Channel],
     allowedMentions: { parse: [], repliedUser: false }, rest: { retries: 0, timeout: 15000 },
   });
   let dm, native, conversation, stopPromise, stopping = false, stage = 'Discord login';
@@ -66,7 +66,7 @@ export async function startApplication(config, { discord, log = text => console.
       onText: text => conversation?.onText(text), onPermission: () => conversation?.onPermission(),
       onLoss: () => { void stop('Agy connection lost. Submitted input has an uncertain outcome and will not be retried.', true); },
     });
-    conversation = new Conversation({ ownerId: config.ownerId, state, native,
+    conversation = new Conversation({ ownerId: config.ownerId, guildId: config.guildId, botId: bot.user.id, state, native,
       onFatal: () => { void stop('Conversation stopped after an uncertain submission or delivery failure. Restart to resume the saved session.', true); } });
     await native.start();
     if (stopping) throw new Error('Startup interrupted.');

@@ -9,7 +9,14 @@ reasoning, tools, background work, memory, and permissions.
 **Status: owner text DMs are connected to live Discord.** Owner text DMs use one warm native ACP
 connection. The application creates a conversation on first use, saves its exact
 ID in SQLite, and explicitly resumes that ID on restart. It does not fetch old
-Discord history or forward guild messages, other users, bots, or webhooks.
+Discord history or forward other users, bots, or webhooks. Set `DISCORD_GUILD_ID`
+to enable owner messages that explicitly mention the bot in that server. Replies
+stream into the originating channel or thread, sharing the same native session
+as DMs. Give the bot View Channel, Send Messages and, for threads, Send Messages
+in Threads in the intended channels. Server replies are visible to other members;
+explicitly request any private-context recall you want shared there. This uses
+Guilds and Guild Messages intents; privileged Message Content is unnecessary
+for messages mentioning the bot.
 
 Ordinary inputs run serially. Discord message IDs are recorded before dispatch,
 including across restarts. Text streams through coalesced edits at a 1,250 ms
@@ -105,7 +112,7 @@ effect because the native child environment is filtered. Other Agy sessions and
 global customization settings remain unchanged. Qualify shutdown with the
 customizations enabled in your deployment.
 
-Guild routing, attachments/files, proactive completion, moderation, scheduling,
+Participant routing, attachments/files, proactive completion, moderation, scheduling,
 service installation and broader native qualification remain deferred. Text
 notifications outside an active prompt are not published. There is no recurring
 scheduler, transcript reconstruction or replacement permission engine.

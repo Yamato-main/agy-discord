@@ -75,3 +75,21 @@ test('a failed durable claim stops admission before any native submission', asyn
   await f.conversation.accept(f.message());
   assert.equal(failed, 1); assert.equal(f.calls.length, 0);
 });
+
+ test('server dispatch requires owner, configured guild and explicit bot mention; replies stay in channel', async t => {
+  const f = fixture(t, async (_, c) => c.onText('server reply'));
+  Object.assign(f.conversation, { guildId: '700', botId: '303' });
+  const server = () => ({ ...f.message(), guildId: '700', content: '<@303> hello',
+    mentions: { users: new Set(['303']) }, channel: { ...f.message().channel, type: 0 } });
+  for (const change of [m => { m.author.id = '202'; }, m => { m.guildId = '701'; },
+    m => { m.content = 'hello'; }, m => { m.webhookId = '808'; }, m => { m.author.bot = true; }]) {
+    const m = server(); change(m); await f.conversation.accept(m);
+  }
+  assert.equal(f.calls.length, 0);
+  await f.conversation.accept(server());
+  assert.equal(f.calls.length, 1);
+  assert.match(f.calls[0], /shared Discord server/);
+  assert.match(f.calls[0], /"guild_id":"700"/);
+  assert.equal(f.deliveries[0].channelId, '900');
+  assert.deepEqual(f.deliveries[0].allowedMentions.parse, []);
+});
