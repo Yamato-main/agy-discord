@@ -64,6 +64,29 @@ test('Discord startup failure cleans up its ledger and does not log the token', 
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+for (const failedSend of [1, 2]) test(`startup requires owner DM delivery at step ${failedSend}`, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'discord-unreachable-owner-'));
+  const agy = join(root, 'agy.mjs');
+  writeFileSync(agy, `#!${process.execPath}\nimport ${JSON.stringify(new URL('./fixtures/conversation-agent.mjs', import.meta.url).href)};\n`, { mode: 0o700 });
+  const client = new DiscordFixture(), logs = [];
+  let sends = 0, app;
+  client.channel.send = async () => {
+    if (++sends === failedSend) throw new Error('synthetic-sdk-secret');
+    return {};
+  };
+  try {
+    await assert.rejects(async () => {
+      app = await startApplication({ ownerId: '101', workspace: root, stateDir: join(root, 'state'), agy, token: 'synthetic' },
+        { discord: client, log: text => logs.push(text) });
+    }, /Startup failed during owner DM (setup|ready notice)/);
+    assert.equal(client.destroyed, true);
+    assert.equal(existsSync(join(root, 'state', 'application.lock')), false);
+    if (failedSend === 1) assert.equal(existsSync(join(root, 'requests.ndjson')), false);
+    assert.ok(!logs.includes('Ready for owner DMs.'));
+    assert.ok(!logs.join('').includes('synthetic-sdk-secret'));
+  } finally { await app?.stop(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test('shutdown during owner DM setup cannot start a native process afterward', async () => {
   const root = mkdtempSync(join(tmpdir(), 'discord-startup-stop-'));
   const client = new DiscordFixture(); let release;

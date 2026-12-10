@@ -6,8 +6,7 @@ The intended scope is a thin adapter for one owner's direct messages and one
 private server, sharing a native Agy conversation. Agy remains responsible for
 reasoning, tools, background work, memory, and permissions.
 
-**Status: owner-DM conversation foundation implemented; live Discord acceptance
-is pending local bot configuration.** Owner text DMs use one warm native ACP
+**Status: owner text DMs are connected to live Discord.** Owner text DMs use one warm native ACP
 connection. The application creates a conversation on first use, saves its exact
 ID in SQLite, and explicitly resumes that ID on restart. It does not fetch old
 Discord history or forward guild messages, other users, bots, or webhooks.
@@ -30,12 +29,7 @@ remain Agy's responsibility.
 
 Requires Node.js 24 or later, macOS or Linux with `ps`, a signed-in Agy CLI with
 ACP v1 and explicit `session/resume` support, and a Discord **bot** token. Sign in
-with the native CLI before starting this application. Source execution has been
-tested against synthetic Discord and ACP peers. A real Agy 1.5.25 check also
-resumed the exact session ID and recalled a harmless fact through a synthetic
-Discord sink. This is not live Discord acceptance. Live bot wiring is paused;
-the milestone is incomplete until live views/streaming and cleanup acceptance
-are demonstrated.
+with the native CLI before starting this application.
 
 1. Create a Discord application/bot and make it available to your owner account
    (for example, install it in your private server and allow DMs). This milestone
@@ -44,7 +38,8 @@ are demonstrated.
 2. Put the token in a local file, set that file to mode `600`, and keep it outside
    the workspace and checkout. Do not commit it or paste it into a chat.
 3. Copy [.env.example](.env.example) to a private local environment file. Set the
-   exact owner user ID, an existing absolute workspace directory, the absolute
+   exact owner user ID (which may differ from the application creator), an
+   existing absolute workspace directory outside the checkout, the absolute
    executable path, and the token-file path. `DISCORD_TOKEN` can instead be
    supplied in the environment; supply exactly one token source.
 4. Install and start from this checkout:
@@ -54,8 +49,10 @@ npm ci --ignore-scripts
 node --env-file=/absolute/path/to/private/agy-discord.env src/main.mjs
 ```
 
-With variables already in the environment, `npm start` is equivalent. Wait for
-the bot's ready DM, then send a text-only DM as the configured owner. Attachments
+With variables already in the environment, `npm start` is equivalent. Startup
+stops if either startup DM cannot be delivered; check the owner ID, bot
+installation and DM privacy settings. Wait for the bot's ready DM, then send a
+text-only DM as the configured owner. Attachments
 are rejected with a notice. The application does not interpret bridge controls
 such as `!new` in this milestone.
 
@@ -65,6 +62,12 @@ state directories use that mode. The ledger binds the owner, resolved workspace
 and authenticated bot ID. Use a fresh state directory for a new bot/conversation;
 changing a token alone must not reuse another bot's native session. This does
 not erase Agy's global memory or existing native conversations.
+
+Choose the workspace as a user-facing work folder, separate from the installed
+application, credentials and ledger. Its permanent default is not yet chosen;
+`AGY_WORKSPACE` is explicit. A temporary evaluation workspace should still be a
+stable directory, not an OS-purged temporary folder, because saved native sessions
+are bound to it.
 
 The ledger stores session identity, message/channel IDs and outcomes, not the
 transcript, message text or token. Agy owns its own history. The token is excluded
@@ -93,14 +96,14 @@ Automatic crash recovery/reaping is not qualified in this milestone. Do not
 delete the database or silently switch state directories to resolve a failed
 resume: doing so abandons the saved conversation and deduplication history.
 
-**Cleanup qualification remains open.** A real native check found an idle-fold
-daemon from a locally installed native customization that detached into a new
-process group between observations. The test operator removed that identified
-test process separately. The adapter's tracker covers the ACP process group and
-observed descendants; it cannot guarantee discovery of arbitrary double-forked
-daemons. Do not interpret its tracked-process cleanup message as qualification
-of every native customization or background service. Resolve and reverify this
-lifetime boundary before treating shutdown acceptance as complete.
+Native customizations that launch independent daemons need their own lifetime
+policy: the tracker cannot discover every process that immediately detaches.
+For TokenEconomizer, a local executable wrapper can set its supported
+`TE_DISABLE=1` before executing Agy; point `AGY_EXECUTABLE` at that wrapper to
+opt out only for this bot. Setting it in the adapter's environment alone has no
+effect because the native child environment is filtered. Other Agy sessions and
+global customization settings remain unchanged. Qualify shutdown with the
+customizations enabled in your deployment.
 
 Guild routing, attachments/files, proactive completion, moderation, scheduling,
 service installation and broader native qualification remain deferred. Text

@@ -57,7 +57,9 @@ export async function startApplication(config, { discord, log = text => console.
     stage = 'owner DM setup'; dm = await bot.users.createDM(config.ownerId);
     if (stopping) throw new Error('Startup interrupted.');
     if (dm.type !== ChannelType.DM || dm.recipient?.id !== config.ownerId) throw new Error('Owner DM validation failed.');
-    await notice('Starting Agy. Wait for the ready message before sending a task.');
+    if (!await notice('Starting Agy. Wait for the ready message before sending a task.')) {
+      throw new Error('Owner DM delivery failed.');
+    }
     if (stopping) throw new Error('Startup interrupted.');
     stage = 'Agy startup';
     native = new Native(config, state, {
@@ -73,7 +75,10 @@ export async function startApplication(config, { discord, log = text => console.
       if (!stopping) state.acknowledgeRecovery();
     }
     if (stopping) throw new Error('Startup interrupted.');
-    await notice(`Ready for owner text DMs. ${state.sessionId ? 'Resumed the saved Agy conversation.' : 'A new Agy conversation will be created on first use.'} Permission requests are rejected; native Agy retains its normal host access.`);
+    stage = 'owner DM ready notice';
+    if (!await notice(`Ready for owner text DMs. ${state.sessionId ? 'Resumed the saved Agy conversation.' : 'A new Agy conversation will be created on first use.'} Permission requests are rejected; native Agy retains its normal host access.`)) {
+      throw new Error('Owner DM delivery failed.');
+    }
     if (stopping) throw new Error('Startup interrupted.');
     log('Ready for owner DMs.');
     return { state, native, conversation, stop };
