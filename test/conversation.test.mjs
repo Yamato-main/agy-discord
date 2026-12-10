@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ChannelType, MessageType, MessageReferenceType } from 'discord.js';
 import { State } from '../src/state.mjs';
 import { Conversation } from '../src/conversation.mjs';
 
@@ -21,6 +22,147 @@ function fixture(t, prompt) {
       return { async edit(next) { deliveries.push({ channelId, ...next }); } }; } } });
   return { conversation, state, calls, deliveries, message, max: () => max };
 }
+
+function replyFixture(t, channelType = ChannelType.GuildText) {
+  const f = fixture(t, async (_, c) => c.onText('reply accepted'));
+  Object.assign(f.conversation, { guildId: '700', botId: '303' });
+  const message = { ...f.message(), guildId: '700', type: MessageType.Reply,
+    mentions: { users: new Set() }, reference: { type: MessageReferenceType.Default,
+      messageId: '800', channelId: '900', guildId: '700' } };
+  const target = { id: '800', channelId: '900', guildId: '700', author: { id: '303', bot: true } };
+  message.channel.type = channelType;
+  message.channel.messages = { cache: new Map([['800', target]]), async fetch() { return target; } };
+  return { ...f, reply: message, target };
+}
+
+for (const channelType of [ChannelType.GuildText, ChannelType.PublicThread]) {
+  for (const ping of [false, true]) test(`owner direct reply dispatches in channel type ${channelType}, ping ${ping}`, async t => {
+    const f = replyFixture(t, channelType);
+    if (ping) f.reply.mentions.users.add('303');
+    f.reply.channel.messages.fetch = async () => { assert.fail('cached reference needs no fetch'); };
+    await f.conversation.accept(f.reply);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.state.status('901'), 'completed');
+    assert.match(f.calls[0], /"channel_id":"900","guild_id":"700","message_id":"901"/);
+    assert.equal(f.deliveries[0].channelId, '900');
+  });
+}
+
+test('uncached legacy reply reference is fetched once without forwarding its text as context', async t => {
+  const f = replyFixture(t);
+  delete f.reply.reference.type; delete f.reply.reference.guildId;
+  f.reply.channel.messages.cache.clear();
+  f.target.content = 'DO_NOT_IMPORT_HISTORY';
+  let fetches = 0;
+  f.reply.channel.messages.fetch = async options => {
+    assert.equal(options.message, '800'); fetches++;
+    return f.target;
+  };
+  await f.conversation.accept(f.reply);
+  assert.equal(fetches, 1); assert.equal(f.calls.length, 1);
+  assert.ok(!f.calls[0].includes('DO_NOT_IMPORT_HISTORY'));
+});
+
+test('reply scope and reference shape are checked before any history lookup', async t => {
+  const changes = [
+    m => { m.author.id = '202'; }, m => { m.guildId = '701'; },
+    m => { m.author.bot = true; }, m => { m.webhookId = '404'; },
+    m => { m.channel.type = ChannelType.GroupDM; }, m => { m.type = MessageType.Default; },
+    m => { m.reference.type = MessageReferenceType.Forward; }, m => { m.reference.type = 99; },
+    m => { m.reference.channelId = '910'; }, m => { m.reference.guildId = '701'; },
+    m => { m.reference.messageId = undefined; }, m => { m.reference.messageId = 'invalid'; },
+    m => { m.reference = null; },
+  ];
+  for (const change of changes) {
+    const f = replyFixture(t); change(f.reply);
+    f.reply.channel.messages.cache.clear();
+    f.reply.channel.messages.fetch = async () => { assert.fail('unverified scope must not fetch history'); };
+    await f.conversation.accept(f.reply);
+    assert.equal(f.calls.length, 0);
+  }
+});
+
+test('unverified, deleted, inaccessible and mismatched reply targets cannot summon Agy', async t => {
+  const targets = [() => undefined, () => null, () => ({ author: { id: '303', bot: true } }),
+    m => ({ ...m, author: { id: '202', bot: false } }), m => ({ ...m, id: '801' }),
+    m => ({ ...m, channelId: '910' }), m => ({ ...m, guildId: '701' }),
+    m => ({ ...m, webhookId: '404' }), m => ({ ...m, partial: true }),
+    m => ({ ...m, author: { id: '303', bot: false } })];
+  for (const cached of [false, true]) for (const makeTarget of targets) {
+    const f = replyFixture(t);
+    const target = makeTarget(f.target);
+    f.reply.channel.messages.cache.clear();
+    if (cached) f.reply.channel.messages.cache.set('800', target);
+    f.reply.channel.messages.fetch = async () => target;
+    await f.conversation.accept(f.reply);
+    assert.equal(f.calls.length, 0);
+  }
+  const f = replyFixture(t);
+  f.reply.channel.messages.cache.clear();
+  f.reply.channel.messages.fetch = async () => { throw new Error('missing permission or deleted'); };
+  await f.conversation.accept(f.reply);
+  await f.conversation.accept(f.message('902'));
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.state.status('902'), 'completed');
+});
+
+test('explicit mention works while replying to another member without fetching the reference', async t => {
+  const f = replyFixture(t);
+  f.reply.content = '<@303> hello'; f.reply.mentions.users.add('303');
+  f.target.author = { id: '202', bot: false };
+  f.reply.channel.messages.fetch = async () => { assert.fail('mention admission needs no reference'); };
+  await f.conversation.accept(f.reply);
+  assert.equal(f.calls.length, 1);
+});
+
+test('a delayed reference preserves arrival order, deduplication and the original input snapshot', async t => {
+  const f = replyFixture(t); let release, fetches = 0;
+  const pending = new Promise(resolve => { release = resolve; });
+  f.reply.channel.messages.cache.clear();
+  f.reply.channel.messages.fetch = () => { fetches++; return pending; };
+  const first = f.conversation.accept(f.reply);
+  const duplicate = f.conversation.accept(f.reply);
+  const next = f.conversation.accept(f.message('902', '910'));
+  f.reply.content = 'MUTATED'; f.reply.channelId = '999'; f.reply.reference.messageId = '999';
+  f.reply.channel = { async send() { assert.fail('retargeted response'); } };
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.calls.length, 0); assert.equal(fetches, 1);
+  release(f.target); await Promise.all([first, duplicate, next]);
+  assert.equal(f.calls.length, 2); assert.equal(f.max(), 1);
+  assert.ok(!f.calls[0].includes('MUTATED'));
+  assert.match(f.calls[0], /"channel_id":"900"/);
+  assert.match(f.calls[1], /"channel_id":"910"/);
+});
+
+test('stopping during reference lookup prevents submission and interrupts later queued input', async t => {
+  const f = replyFixture(t); let release;
+  f.reply.channel.messages.cache.clear();
+  f.reply.channel.messages.fetch = () => new Promise(resolve => { release = resolve; });
+  const first = f.conversation.accept(f.reply);
+  const next = f.conversation.accept(f.message('902'));
+  await new Promise(resolve => setImmediate(resolve));
+  f.conversation.stop(); release(f.target);
+  await Promise.all([first, next]);
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.state.status('901'), 'interrupted');
+  assert.equal(f.state.status('902'), 'interrupted');
+});
+
+test('a reference lookup deadline releases the queue without accepting a late result', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = replyFixture(t); let release;
+  f.reply.channel.messages.cache.clear();
+  f.reply.channel.messages.fetch = () => new Promise(resolve => { release = resolve; });
+  const first = f.conversation.accept(f.reply);
+  const next = f.conversation.accept(f.message('902'));
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(15000);
+  await Promise.all([first, next]);
+  release(f.target); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.state.status('901'), 'interrupted');
+  assert.equal(f.state.status('902'), 'completed');
+});
 
 test('only owner one-to-one DMs dispatch; guilds, bots, webhooks and other users do not', async t => {
   const f = fixture(t, async (_, c) => c.onText('visible'));

@@ -11,7 +11,7 @@ import { messageOptions } from './output.mjs';
 export async function startApplication(config, { discord, log = text => console.error(text) } = {}) {
   const state = new State(config);
   const bot = discord ?? new Client({
-    intents: [GatewayIntentBits.DirectMessages, ...(config.guildId ? [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages] : [])], partials: [Partials.Channel],
+    intents: [GatewayIntentBits.DirectMessages, ...(config.guildId ? [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent] : [])], partials: [Partials.Channel],
     allowedMentions: { parse: [], repliedUser: false }, rest: { retries: 0, timeout: 15000 },
   });
   let dm, native, conversation, stopPromise, stopping = false, stage = 'Discord login';
@@ -84,7 +84,9 @@ export async function startApplication(config, { discord, log = text => console.
     return { state, native, conversation, stop };
   } catch (error) {
     // SDK errors can include request data. Only our own native/binding errors reach the owner.
-    const detail = stage === 'Agy startup' || stage === 'ledger bot binding' ? ' ' + error.message : '';
+    const detail = stage === 'Discord login' && config.guildId && error.message === 'Used disallowed intents' ?
+      ' Enable Message Content Intent for this bot in the Discord Developer Portal before enabling guild routing.' :
+      stage === 'Agy startup' || stage === 'ledger bot binding' ? ' ' + error.message : '';
     const message = `Startup failed during ${stage}.${detail}`;
     await stop(message);
     throw new Error(message);

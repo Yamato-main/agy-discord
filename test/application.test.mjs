@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Client, GatewayIntentBits } from 'discord.js';
 import { startApplication } from '../src/main.mjs';
 
 class DiscordFixture extends EventEmitter {
@@ -20,6 +21,35 @@ class DiscordFixture extends EventEmitter {
   message(id, content) { return { id, channelId: '900', guildId: null, content,
     author: { id: '101', bot: false }, attachments: new Map(), channel: this.channel }; }
 }
+
+test('real client requests Message Content only for configured guild routing', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'discord-intents-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let received;
+  t.mock.method(Client.prototype, 'login', async function () {
+    received = this.options.intents;
+    throw new Error('stop before network or native startup');
+  });
+  for (const guildId of [undefined, '700']) {
+    await assert.rejects(startApplication({ ownerId: '101', guildId, workspace: root,
+      stateDir: join(root, 'state'), agy: process.execPath, token: 'synthetic' }, { log: () => {} }));
+    assert.equal(received.has(GatewayIntentBits.DirectMessages), true);
+    assert.equal(received.has(GatewayIntentBits.GuildMessages), Boolean(guildId));
+    assert.equal(received.has(GatewayIntentBits.MessageContent), Boolean(guildId));
+  }
+});
+
+test('disallowed guild intents explain the Message Content setup and clean up startup', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'discord-disallowed-intents-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const client = new DiscordFixture();
+  client.login = async () => { throw new Error('Used disallowed intents'); };
+  await assert.rejects(startApplication({ ownerId: '101', guildId: '700', workspace: root,
+    stateDir: join(root, 'state'), agy: process.execPath, token: 'synthetic-secret' },
+    { discord: client, log: () => {} }), /Message Content Intent.*Developer Portal/);
+  assert.equal(client.destroyed, true);
+  assert.equal(existsSync(join(root, 'state', 'application.lock')), false);
+});
 
 test('application wiring streams owner DMs and resumes one conversation across an orderly restart', async t => {
   const root = mkdtempSync(join(tmpdir(), 'discord-app-'));

@@ -1,4 +1,4 @@
-import { ChannelType } from 'discord.js';
+import { ChannelType, MessageType, MessageReferenceType } from 'discord.js';
 import { TextStream, messageOptions } from './output.mjs';
 
 export function isOwnerDM(message, ownerId) {
@@ -14,20 +14,49 @@ export class Conversation {
   accept(message) {
     const serverInput = Boolean(this.guildId && this.botId && message.guildId === this.guildId &&
       message.author?.id === this.ownerId && !message.author.bot && !message.webhookId &&
-      [ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.PublicThread, ChannelType.PrivateThread, ChannelType.AnnouncementThread].includes(message.channel?.type) &&
-      message.mentions?.users?.has(this.botId) && new RegExp(`<@!?${this.botId}>`).test(message.content));
-    if (this.stopped || !(isOwnerDM(message, this.ownerId) || serverInput)) return Promise.resolve(false);
+      [ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.PublicThread, ChannelType.PrivateThread, ChannelType.AnnouncementThread].includes(message.channel?.type));
+    const mentioned = serverInput && message.mentions?.users?.has(this.botId) && new RegExp(`<@!?${this.botId}>`).test(message.content);
+    const reference = message.reference;
+    const reply = serverInput && message.type === MessageType.Reply && reference &&
+      (reference.type === undefined || reference.type === MessageReferenceType.Default) &&
+      /^\d+$/.test(reference.messageId ?? '') && reference.channelId === message.channelId &&
+      (reference.guildId === undefined || reference.guildId === message.guildId);
+    if (this.stopped || !(isOwnerDM(message, this.ownerId) || mentioned || reply)) return Promise.resolve(false);
     if (!/^\d+$/.test(message.id) || !/^\d+$/.test(message.channelId)) return Promise.resolve(false);
     try { if (!this.state.claim(message.id, message.channelId)) return Promise.resolve(false); }
     catch { this.stop(); this.onFatal(); return Promise.resolve(false); }
     const input = { id: message.id, guildId: message.guildId, channelId: message.channelId, content: message.content,
-      channel: message.channel, hasAttachments: Boolean(message.attachments?.size) };
+      channel: message.channel, hasAttachments: Boolean(message.attachments?.size),
+      reference: reply && !mentioned ? { messageId: reference.messageId } : undefined };
+    const cached = input.reference && message.channel.messages?.cache.get(input.reference.messageId);
+    if (cached && !cached.partial) input.replyVerified = this.isBotReference(cached, input);
     const task = this.tail.then(() => this.run(input));
     this.tail = task.catch(() => { this.stop(); this.onFatal(); });
     return this.tail;
   }
+  isBotReference(target, input) {
+    return Boolean(target && !target.partial && target.id === input.reference.messageId &&
+      target.channelId === input.channelId && target.guildId === input.guildId &&
+      target.author?.id === this.botId && target.author.bot && !target.webhookId);
+  }
+  async replyToBot(input) {
+    if (input.replyVerified !== undefined) return input.replyVerified;
+    let timer;
+    try {
+      const target = await Promise.race([
+        input.channel.messages.fetch({ message: input.reference.messageId, cache: false }),
+        new Promise(resolve => { timer = setTimeout(() => resolve(undefined), 15000); timer.unref(); }),
+      ]);
+      return this.isBotReference(target, input);
+    } catch { return false; }
+    finally { clearTimeout(timer); }
+  }
   async run(message) {
     if (this.stopped) { this.state.setStatus(message.id, 'interrupted'); return; }
+    // Resolve inside the existing queue so a later input cannot overtake this reply.
+    if (message.reference && (!await this.replyToBot(message) || this.stopped)) {
+      this.state.setStatus(message.id, 'interrupted'); return;
+    }
     const { id, content, channel } = message;
     if (!content?.trim() || content.length > 4000 || message.hasAttachments) {
       this.state.setStatus(id, 'interrupted');

@@ -10,13 +10,21 @@ reasoning, tools, background work, memory, and permissions.
 connection. The application creates a conversation on first use, saves its exact
 ID in SQLite, and explicitly resumes that ID on restart. It does not fetch old
 Discord history or forward other users, bots, or webhooks. Set `DISCORD_GUILD_ID`
-to enable owner messages that explicitly mention the bot in that server. Replies
+to enable owner messages that explicitly mention the bot or directly reply to
+one of its messages in that server, including with the reply ping off. Replies
 stream into the originating channel or thread, sharing the same native session
 as DMs. Give the bot View Channel, Send Messages and, for threads, Send Messages
-in Threads in the intended channels. Server replies are visible to other members;
+in Threads in the intended channels. Give it Read Message History to resolve
+uncached reply targets. Only verified replies to this bot can summon it; deleted,
+inaccessible or mismatched references are ignored. Reply references select the
+recipient; their text and surrounding room history are not added as context.
+Server replies are visible to other members;
 explicitly request any private-context recall you want shared there. This uses
-Guilds and Guild Messages intents; privileged Message Content is unnecessary
-for messages mentioning the bot.
+Guilds, Guild Messages and privileged Message Content intents. Enable **Message
+Content Intent** under **Bot → Privileged Gateway Intents** in the Discord
+Developer Portal before setting `DISCORD_GUILD_ID`. Ping-off replies need that
+intent; startup reports a setup error if Discord rejects it. DM-only operation
+does not request it.
 
 Ordinary inputs run serially. Discord message IDs are recorded before dispatch,
 including across restarts. Text streams through coalesced edits at a 1,250 ms
@@ -40,8 +48,9 @@ with the native CLI before starting this application.
 
 1. Create a Discord application/bot and make it available to your owner account
    (for example, install it in your private server and allow DMs). This milestone
-   requests only the Direct Messages Gateway intent, with channel partials.
-   Guild Message Content access is not required for DMs with the bot.
+   requests the Direct Messages Gateway intent, with channel partials. To enable
+   server mentions and direct replies, also configure the server and Message
+   Content setting described above. Message Content access is not required for DMs.
 2. Put the token in a local file, set that file to mode `600`, and keep it outside
    the workspace and checkout. Do not commit it or paste it into a chat.
 3. Copy [.env.example](.env.example) to a private local environment file. Set the
