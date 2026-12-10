@@ -75,10 +75,13 @@ test('reply scope and reference shape are checked before any history lookup', as
   ];
   for (const change of changes) {
     const f = replyFixture(t); change(f.reply);
+    let fetches = 0;
     f.reply.channel.messages.cache.clear();
-    f.reply.channel.messages.fetch = async () => { assert.fail('unverified scope must not fetch history'); };
+    f.reply.channel.messages.fetch = async () => { fetches++; return f.target; };
     await f.conversation.accept(f.reply);
+    assert.equal(fetches, 0, 'unverified scope must not fetch history');
     assert.equal(f.calls.length, 0);
+    assert.equal(f.state.status('901'), undefined);
   }
 });
 
