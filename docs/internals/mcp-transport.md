@@ -1,7 +1,7 @@
 # Local MCP transport
 
 The [transport qualifier](../../probes/transport.ts) defaults to stdio MCP over
-an owner-only Unix socket using a [token-free forwarder](../../probes/socket-forwarder.ts).
+an owner-only Unix socket using a [token-free forwarder](../../src/socket-forwarder.ts).
 On Agy CLI 1.5.25, retiring HTTP workers reconnected to their old endpoint during
 hard shutdown, even though resumed sessions used the replacement endpoint. HTTP
 therefore failed the zero-stale-dials lifecycle gate; the private-socket route

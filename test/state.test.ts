@@ -53,3 +53,16 @@ test('recovery warnings survive failed starts and wrong-bot attempts until ackno
   assert.equal(state.recovered, 1); state.acknowledgeRecovery(); state.close();
   state = new State(config); assert.equal(state.recovered, 0); state.close();
 });
+
+test('an outstanding delivery remains uncertain after reopening the ledger and receipts are preserved', t => {
+  const config = setup(t);
+  let state = new State(config);
+  try {
+    state.finishDelivery(state.beginDelivery('discord_dm_owner', '900', '901'), 'confirmed', '990');
+    state.beginDelivery('discord_send_file', '710', '902');
+  } finally { state.close(); }
+  state = new State(config);
+  t.after(() => state.close());
+  const receipts = state.db.prepare('SELECT status, discord_message_id FROM discord_deliveries ORDER BY id').all();
+  assert.deepEqual(receipts.map(row => Object.values(row)), [['confirmed', '990'], ['uncertain', null]]);
+});

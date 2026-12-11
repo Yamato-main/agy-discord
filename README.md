@@ -36,22 +36,31 @@ and reopening code fences. When the reply needs more than four chunks, Discord
 gets a short preview with the full reply in `reply.md`. All sends, edits and
 uploads disable generated mentions.
 
-During an admitted owner turn, ACP permission callbacks use application policy
-and select only the offered one-shot option IDs. Routine requests are approved;
-direct references to the bridge's state, token source, environment files and
-credential paths (`.ssh`, `.gnupg`, `.aws`) are rejected. Native access to
-`~/.gemini` remains available. Agent-selected file sending, kicks and emoji creation remain
-unavailable until their disclosure and exact-target approval handlers exist.
-Missing options, policy errors, repeated tool-call IDs, cancelled callbacks and
-requests outside the active session/turn cannot grant approval. Rejections are
-reported in the originating reply.
+The bridge attaches a private Unix-socket MCP server to new and resumed Agy
+sessions. Two tools are available:
 
-This policy is a best-effort safety rail, **not a sandbox**: computed paths and
-general-purpose interpreters can evade command inspection, and tools that do
-not request permission retain Agy's normal host access. Agy 1.5.25 failed native
-terminal-rule qualification over ACP; application decisions do not restore
-those rules. No bridge Discord MCP tools are exposed. Native reasoning, tools,
-memory, persona and configured customizations remain Agy's responsibility.
+- `discord_send_file` defaults to the active turn's channel or thread. Outside a
+  turn, give the tool an explicit destination. A guild upload must come from the
+  workspace. A permitted file outside the workspace can go to the owner DM.
+  Uploads use checked file handles and preflight a 20 MiB file limit and 25 MiB
+  request limit. Credential directories, environment files, bridge config,
+  token files, and ledger data are denied for every destination.
+- `discord_dm_owner` always sends to the configured owner. A call received
+  during a guild turn includes the origin channel or thread ID. The bridge stays
+  available between prompts for calls from the saved session.
+
+The ledger records destination, origin, Discord message ID and delivery outcome
+without retaining tool text or file contents. A send with an uncertain outcome
+is never automatically repeated. Reply publishing remains on ACP. Moderation
+and approval for outside-workspace guild uploads are deferred.
+
+ACP permission callbacks use the offered one-shot option IDs. Routine requests
+in an admitted owner turn can be allowed, including file sends that pass policy.
+Outside a turn, only valid calls to the two bridge-owned tools are eligible.
+The MCP handlers enforce destination and disclosure rules independently of ACP
+approvals. Native tools retain normal host access, including access to
+`~/.gemini`. Host command inspection is best effort and does not sandbox Agy.
+Agy 1.5.25's terminal rules previously failed qualification over ACP.
 
 ## Run the owner-DM application
 
@@ -141,9 +150,9 @@ effect because the native child environment is filtered. Other Agy sessions and
 global customization settings remain unchanged. Qualify shutdown with the
 customizations enabled in your deployment.
 
-Participant routing, agent-selected uploads, post-turn proactive completion, moderation, scheduling,
-service installation and broader native qualification remain deferred. Text
-notifications outside an active prompt are not published. There is no recurring
+Participant routing, moderation, scheduling and service installation remain
+deferred. Fixtures exercise tool calls between prompts. Native Agy wakeup and
+end-to-end Discord file delivery remain to be checked on the live errand. There is no recurring
 scheduler or transcript reconstruction.
 
 ## Development

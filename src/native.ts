@@ -2,7 +2,8 @@ import type { Config } from './config.ts';
 import type { State } from './state.ts';
 import type { ClientConnection, ContentBlock, McpServer, RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import type { PermissionVerdict } from './permissions.ts';
-export interface NativeCallbacks { onText?: (text: string) => void; onPermission?: () => void; onLoss?: () => void; requestPermission?: (params: RequestPermissionRequest, signal?: AbortSignal) => PermissionVerdict | Promise<PermissionVerdict> }
+type PermissionCallback = (params: RequestPermissionRequest, signal?: AbortSignal) => PermissionVerdict | Promise<PermissionVerdict>;
+export interface NativeCallbacks { onText?: (text: string) => void; onPermission?: () => void; onLoss?: () => void; requestPermission?: PermissionCallback; requestIdlePermission?: PermissionCallback }
 import { once } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import { client, ndJsonStream } from '@agentclientprotocol/sdk';
@@ -14,6 +15,7 @@ export class Native {
   declare process?: OwnedProcess; declare connection: ClientConnection; declare outgoing?: Promise<void>;
   declare inlinePng?: boolean;
   declare mcpServers: McpServer[]; declare sessionId?: string; declare turn?: Set<string>;
+  private readonly idleCalls = new Set<string>();
   declare started?: boolean; declare prompting?: boolean; declare closing?: boolean; declare closePromise?: Promise<void>;
   constructor(config: Pick<Config, 'agy' | 'workspace'>, state: State, callbacks: NativeCallbacks = {}) {
     this.config = config; this.state = state; this.callbacks = callbacks;
@@ -61,19 +63,22 @@ export class Native {
   }
   async permission(params: RequestPermissionRequest, signal?: AbortSignal) {
     const turn = this.turn;
-    const current = () => turn && this.turn === turn && this.started && !this.closing &&
-      !signal?.aborted && params.sessionId === this.sessionId;
+    const evaluate = turn ? this.callbacks.requestPermission : this.callbacks.requestIdlePermission;
+    const current = () => (turn || evaluate) && this.turn === turn && this.started && !this.closing &&
+      !signal?.aborted && this.sessionId !== undefined && params.sessionId === this.sessionId;
+    const seen = turn ?? this.idleCalls;
     let decision: PermissionVerdict = 'deny';
     const callId = params.toolCall?.toolCallId;
-    if (current() && typeof callId === 'string' && callId && !turn!.has(callId)) {
-      turn!.add(callId);
-      try { decision = await this.callbacks.requestPermission?.(params, signal) ?? 'deny'; }
+    if (current() && typeof callId === 'string' && callId && !seen.has(callId)) {
+      seen.add(callId);
+      if (!turn && seen.size > 256) seen.delete(seen.values().next().value!);
+      try { decision = await evaluate?.(params, signal) ?? 'deny'; }
       catch { /* Policy failures must reject the request. */ }
     }
     const response = permissionResponse(params.options, current() ? decision : undefined);
     const allowed = params.options?.some(option => option.kind === 'allow_once' &&
       response.outcome.outcome === 'selected' && response.outcome.optionId === option.optionId);
-    if (current() && !allowed) {
+    if (turn && current() && !allowed) {
       try { this.callbacks.onPermission?.(); } catch { /* A delivery failure cannot prevent rejection. */ }
     }
     return response;

@@ -10,7 +10,8 @@ import { Native } from './native.ts';
 import { Conversation } from './conversation.ts';
 import { messageOptions } from './output.ts';
 import { Staging } from './attachments.ts';
-import { createPermissionPolicy } from './permissions.ts';
+import { startDiscordMcp } from './discord-mcp.ts';
+import { createPermissionPolicy, ownedDiscordCall } from './permissions.ts';
 
 export async function startApplication(config: Config, { discord, log = text => console.error(text) }: {discord?: Client; log?: (text: string) => void} = {}) {
   const state = new State(config);
@@ -19,6 +20,7 @@ export async function startApplication(config: Config, { discord, log = text => 
     allowedMentions: { parse: [], repliedUser: false }, rest: { retries: 0, timeout: 15000 },
   });
   let dm: DMChannel | undefined, native: Native | undefined, conversation: Conversation | undefined, stopPromise: Promise<void> | undefined, stopping = false, stage = 'Discord login';
+  let mcp: Awaited<ReturnType<typeof startDiscordMcp>> | undefined;
   let sweepTimer: ReturnType<typeof setInterval> | undefined;
   const startup = new AbortController();
   const notice = async (text: string) => {
@@ -35,8 +37,12 @@ export async function startApplication(config: Config, { discord, log = text => 
       log(reason);
       void notice(reason);
       let clean = true;
+      const closeMcp = mcp?.close().catch(() => {
+        clean = false; process.exitCode = 1; log('Discord MCP cleanup could not be verified. The application lock is retained.');
+      });
       try { await native?.close(); }
       catch { clean = false; process.exitCode = 1; log('Owned Agy process cleanup could not be verified. The application lock is retained.'); }
+      await closeMcp;
       await conversation?.idle();
       try { await bot.destroy(); }
       catch { log('Discord shutdown reported an error.'); }
@@ -73,16 +79,24 @@ export async function startApplication(config: Config, { discord, log = text => 
       try { staging.sweep(); } catch { log('Attachment staging sweep failed.'); }
     }, 60 * 60 * 1000);
     sweepTimer.unref();
-    stage = 'Agy startup';
+    stage = 'Discord MCP startup';
     native = new Native(config, state, {
       onText: text => conversation?.onText(text), onPermission: () => conversation?.onPermission(),
       requestPermission: params => conversation?.requestPermission(params) ?? 'deny',
+      requestIdlePermission: params => {
+        const call = ownedDiscordCall(params);
+        return call && mcp?.authorize(call.name, call.input) ? 'allow' : 'deny';
+      },
       onLoss: () => { void stop('Agy connection lost. Submitted input has an uncertain outcome and will not be retried.', true); },
     });
     conversation = new Conversation({ ownerId: config.ownerId, guildId: config.guildId, botId: bot.user.id, state, native, staging,
-      permissionPolicy: createPermissionPolicy(config),
+      permissionPolicy: createPermissionPolicy(config, (name, args) => mcp?.authorize(name, args) === true),
       onFatal: () => { void stop('Conversation stopped after an uncertain submission or delivery failure. Restart to resume the saved session.', true); } });
-    await native.start();
+    mcp = await startDiscordMcp({ config, state, ownerDM: dm, discord: bot, log,
+      currentTurn: () => conversation?.currentToolTurn(), trackProcesses: () => { native?.process?.track(); } });
+    if (stopping) { await mcp.close(); throw new Error('Startup interrupted.'); }
+    stage = 'Agy startup';
+    await native.start([mcp.descriptor]);
     if (stopping) throw new Error('Startup interrupted.');
     bot.on(Events.MessageCreate, message => { void conversation!.accept(message); });
     if (state.recovered && await notice(`${state.recovered} earlier input(s) have incomplete or uncertain outcomes. None were replayed.`)) {

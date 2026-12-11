@@ -3,6 +3,9 @@ import { chmodSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, unlink
 import { join } from 'node:path';
 
 export type LedgerStatus = 'queued' | 'submitted' | 'completed' | 'uncertain' | 'interrupted' | 'delivery_failed';
+export type DeliveryTool = 'discord_dm_owner' | 'discord_send_file';
+type DeliveryOutcome = 'confirmed' | 'rejected' | 'uncertain';
+
 export class State {
   declare lockPath: string; declare lock: number | undefined; declare lockInode: number; declare db: DatabaseSync;
   constructor({ stateDir, ownerId, workspace }: { stateDir: string; ownerId: string; workspace: string }) {
@@ -25,7 +28,10 @@ export class State {
       this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
         CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS inputs (id TEXT PRIMARY KEY, channel_id TEXT NOT NULL,
-          status TEXT NOT NULL CHECK(status IN ('queued','submitted','completed','uncertain','interrupted','delivery_failed')));`);
+          status TEXT NOT NULL CHECK(status IN ('queued','submitted','completed','uncertain','interrupted','delivery_failed')));
+        CREATE TABLE IF NOT EXISTS discord_deliveries (id INTEGER PRIMARY KEY, tool TEXT NOT NULL,
+          channel_id TEXT NOT NULL, origin_message_id TEXT, discord_message_id TEXT,
+          status TEXT NOT NULL CHECK(status IN ('submitted','confirmed','rejected','uncertain')));`);
       for (const [key, value] of [['owner_id', ownerId], ['workspace', workspace]] as const) {
         const saved = this.db.prepare('SELECT value FROM metadata WHERE key=?').get(key)?.value;
         if (saved !== undefined && saved !== value) throw new Error('Ledger owner/workspace binding differs from configuration.');
@@ -34,7 +40,7 @@ export class State {
       this.db.exec('BEGIN IMMEDIATE');
       const recovered = this.db.prepare("UPDATE inputs SET status=CASE status WHEN 'queued' THEN 'interrupted' ELSE 'uncertain' END WHERE status IN ('queued','submitted')").run().changes;
       if (recovered) this.db.prepare("INSERT OR REPLACE INTO metadata VALUES ('recovery_notice',?)").run(String(this.recovered + (recovered as number)));
-      this.db.exec('COMMIT');
+      this.db.exec("UPDATE discord_deliveries SET status='uncertain' WHERE status='submitted'; COMMIT");
     } catch (error) { this.close(); throw error; }
   }
 
@@ -60,6 +66,14 @@ export class State {
   }
   setStatus(id: string, status: LedgerStatus) { this.db.prepare('UPDATE inputs SET status=? WHERE id=?').run(status, id); }
   status(id: string) { return this.db.prepare('SELECT status FROM inputs WHERE id=?').get(id)?.status as LedgerStatus | undefined; }
+  beginDelivery(tool: DeliveryTool, channelId: string, originId?: string) {
+    return this.db.prepare("INSERT INTO discord_deliveries (tool, channel_id, origin_message_id, status) VALUES (?,?,?,'submitted')")
+      .run(tool, channelId, originId ?? null).lastInsertRowid;
+  }
+  finishDelivery(id: number | bigint, outcome: DeliveryOutcome, messageId?: string) {
+    this.db.prepare("UPDATE discord_deliveries SET status=?, discord_message_id=? WHERE id=? AND status='submitted'")
+      .run(outcome, messageId ?? null, id);
+  }
   close({ keepLock = false } = {}) {
     this.db?.close(); this.db = undefined!;
     if (this.lock !== undefined) {

@@ -12,7 +12,7 @@ import { childEnvironment } from '../src/processes.ts';
 import { startSocketRecorder } from './socket-recorder.ts';
 
 const checkout = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
-const forwarder = fileURLToPath(new URL('./socket-forwarder.ts', import.meta.url));
+const forwarder = fileURLToPath(new URL('../src/socket-forwarder.ts', import.meta.url));
 const quote = (text: string) => "'" + text.replaceAll("'", "'\\''") + "'";
 
 export async function qualifyPermissions({ command, output }: {command?: string; output?: string}) {

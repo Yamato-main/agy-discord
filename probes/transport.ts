@@ -15,7 +15,7 @@ import { startSocketRecorder } from './socket-recorder.ts';
 
 const checkout = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 const workerPath = fileURLToPath(new URL('./transport-worker.ts', import.meta.url));
-const forwarderPath = fileURLToPath(new URL('./socket-forwarder.ts', import.meta.url));
+const forwarderPath = fileURLToPath(new URL('../src/socket-forwarder.ts', import.meta.url));
 
 function launchWorker(config: any) {
   const child = fork(workerPath, { env: childEnvironment(), stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });

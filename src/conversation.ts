@@ -4,7 +4,8 @@ import type { PermissionPolicy } from './permissions.ts';
 import type { ContentBlock, RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import type { ReplyChannel } from './output.ts';
 import type { ContextMessage, DiscordAttachment, Origin } from './context.ts';
-import { attachmentList, HISTORY_LIMIT, isPriorMessage, isSnowflake, quoteRecord, renderHistory, uniqueHistory } from './context.ts';
+import { attachmentList, guildTextChannels, HISTORY_LIMIT, isPriorMessage, isSnowflake, quoteRecord, renderHistory, uniqueHistory } from './context.ts';
+import type { ToolTurn } from './discord-mcp.ts';
 import type { AttachmentSource, Staging } from './attachments.ts';
 
 export interface InputChannel extends ReplyChannel {
@@ -54,6 +55,7 @@ export class Conversation {
   declare ownerId: string; declare guildId?: string; declare botId?: string; declare state: State;
   declare native: ConversationOptions['native']; declare permissionPolicy: PermissionPolicy; declare onFatal: () => void;
   declare staging?: Staging;
+  private toolTurn?: ToolTurn;
   private readonly stopping = new AbortController();
   declare tail: Promise<unknown>; declare stopped?: boolean; declare active?: {output: TextStream; permissionDenied: boolean; hasOwnerText: boolean};
   constructor({ ownerId, guildId, botId, state, native, staging, permissionPolicy = () => 'deny', onFatal = () => {} }: ConversationOptions) {
@@ -63,7 +65,7 @@ export class Conversation {
   accept(message: OwnerMessage) {
     const serverInput = Boolean(this.guildId && this.botId && message.guildId === this.guildId &&
       message.author?.id === this.ownerId && !message.author.bot && !message.webhookId &&
-      [ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.PublicThread, ChannelType.PrivateThread, ChannelType.AnnouncementThread].includes(message.channel?.type));
+      guildTextChannels.includes(message.channel?.type));
     const mentioned = serverInput && message.mentions?.users?.has(this.botId!) && new RegExp(`<@!?${this.botId}>`).test(message.content);
     const reference = message.reference;
     const referenceId = serverInput && message.type === MessageType.Reply && reference &&
@@ -141,8 +143,9 @@ export class Conversation {
     try {
       // Persist before the RPC write. An error from this point cannot justify a second submission.
       this.state.setStatus(id, 'submitted');
+      this.toolTurn = Object.freeze({ origin, hasOwnerText });
       await this.native.prompt(staged?.blocks.length ? [{ type: 'text', text: sections.join('\n\n') },
-        ...staged.blocks, { type: 'text', text: owner }] : [...sections, owner].join('\n\n'));
+        ...staged.blocks, { type: 'text', text: owner }] : [...sections, owner].join('\n\n')).finally(() => { this.toolTurn = undefined; });
       completed = true;
       if (this.active.permissionDenied) output.append('\n\nThe requested operation could not proceed with this adapter\'s approval: its permission request was rejected.');
       if (!output.text.trim()) output.append('Agy finished without visible assistant text.');
@@ -156,8 +159,9 @@ export class Conversation {
         'Agy completed, but Discord delivery could not be confirmed. The input and response will not be retried.' :
         'The Agy connection was interrupted. This input has an uncertain outcome and will not be retried. Restart the application to resume the saved conversation.')).catch(() => {});
       this.onFatal();
-    } finally { staged?.release(); this.active = undefined; }
+    } finally { this.toolTurn = undefined; staged?.release(); this.active = undefined; }
   }
+  currentToolTurn() { return this.toolTurn; }
   onText(text: string) { this.active?.output.append(text); }
   requestPermission(params: RequestPermissionRequest) { return !this.stopped && this.active?.hasOwnerText ? this.permissionPolicy(params) : 'deny'; }
   onPermission() { if (this.active) this.active.permissionDenied = true; }

@@ -1,4 +1,8 @@
 import type { Attachment, Message, User } from 'discord.js';
+import { ChannelType } from 'discord.js';
+
+export const guildTextChannels: readonly ChannelType[] = [ChannelType.GuildText, ChannelType.GuildAnnouncement,
+  ChannelType.PublicThread, ChannelType.PrivateThread, ChannelType.AnnouncementThread];
 
 export type DiscordAttachment = Pick<Attachment, 'id' | 'name' | 'url' | 'size' | 'contentType'>;
 export interface ContextMessage extends Pick<Message, 'id' | 'channelId' | 'guildId'> {

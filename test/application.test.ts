@@ -9,10 +9,10 @@ import { Client, GatewayIntentBits } from 'discord.js';
 import { startApplication } from '../src/main.ts';
 
 class DiscordFixture extends EventEmitter {
-  declare user: {id: string; bot: boolean}; declare deliveries: any[]; declare channel: any; declare users: any; declare destroyed?: boolean;
+  declare user: {id: string; bot: boolean}; declare deliveries: any[]; declare channel: any; declare users: any; declare channels: any; declare destroyed?: boolean;
   constructor() {
     super(); this.user = { id: '303', bot: true }; this.deliveries = [];
-    this.channel = { type: 1, recipient: { id: '101' }, send: async (options: any) => {
+    this.channel = { id: '900', type: 1, isSendable: () => true, recipient: { id: '101' }, send: async (options: any) => {
       this.deliveries.push(options);
       return { edit: async (next: any) => { this.deliveries.push(next); } };
     } };
@@ -194,4 +194,67 @@ test('owner attachment turns send staged paths and qualified PNG blocks through 
     assert.equal(fetch.mock.callCount(), 3);
     assert.equal(app.state.sessionId, 'fixture-original-session');
   } finally { await app.stop(); }
+});
+
+test('the bridge forwards fixture ACP tools across end_turn and reaps verified forwarders on restart', async t => {
+  const { processInventory } = await import('../src/processes.ts');
+  const root = mkdtempSync(join(tmpdir(), 'discord-app-mcp-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const agy = join(root, 'agy.ts');
+  writeFileSync(agy, `#!${process.execPath}\nimport ${JSON.stringify(new URL('./fixtures/discord-mcp-agent.ts', import.meta.url).href)};\n`, { mode: 0o700 });
+  writeFileSync(join(root, 'report.txt'), 'fixture report bytes');
+  const original = process.env.DISCORD_TOKEN;
+  process.env.DISCORD_TOKEN = 'fixture-environment-token';
+  t.after(() => { if (original === undefined) delete process.env.DISCORD_TOKEN; else process.env.DISCORD_TOKEN = original; });
+  const config = { ownerId: '101', guildId: '700', workspace: root, stateDir: join(root, 'state'), agy, token: 'synthetic-token' };
+  const descriptors = () => readFileSync(join(root, 'mcp-fixture.ndjson'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  let client = new DiscordFixture();
+  const guildDeliveries: typeof client.deliveries = [];
+  const thread = { id: '710', guildId: '700', type: 11, isSendable: () => true,
+    messages: { cache: new Map(), async fetch() { return new Map(); } },
+    async send(body: Record<string, unknown>) {
+      guildDeliveries.push(body); return { id: '750', async edit() {} };
+    } };
+  const wireClient = () => {
+    client.channels = { fetch: async (id: string) => id === '710' ? thread : null };
+    const originalSend = client.channel.send;
+    client.channel.send = async (body: Record<string, unknown>) => ({ id: '950', ...await originalSend(body) });
+    return client as unknown as Client;
+  };
+  let app = await startApplication(config, { discord: wireClient(), log: () => {} });
+  let firstPath: string;
+  let firstIdentity: ReturnType<typeof processInventory>[number] | undefined;
+  try {
+    const prompt = { ...client.message('901', '<@303> send the report and DM me'), channelId: '710', guildId: '700',
+      channel: thread as unknown as import('../src/conversation.ts').InputChannel, mentions: { users: new Set(['303']) } };
+    await app.conversation.accept(prompt);
+    assert.equal(app.state.status('901'), 'completed');
+    assert.equal(app.state.sessionId, 'discord-mcp-fixture-session');
+    assert.equal(guildDeliveries[0]?.files[0].attachment.toString(), 'fixture report bytes');
+    assert.ok(client.deliveries.some((row: { content: string }) => row.content === '[From #710]\nthread job finished'));
+    const [first] = descriptors();
+    assert.equal(first.tokenPresent, false);
+    assert.deepEqual(first.tools.sort(), ['discord_dm_owner', 'discord_send_file']);
+    assert.deepEqual(first.descriptor.env, []);
+    firstPath = first.descriptor.args[1];
+    firstIdentity = processInventory().find(row => row.pid === first.pid);
+    assert.ok(firstIdentity);
+    assert.ok([...app.native.process!.owned.values()].some(row => row.pid === firstIdentity!.pid && row.start === firstIdentity!.start));
+    await app.native.connection.agent.request('session/set_mode', { sessionId: app.native.sessionId!, modeId: 'fixture-idle' });
+    assert.ok(client.deliveries.some((row: { content: string }) => row.content === 'idle update'));
+  } finally { await app.stop(); }
+  assert.equal(app.native.remainingProcesses, 0);
+  assert.ok(!existsSync(firstPath));
+  assert.ok(!processInventory().some(row => row.pid === firstIdentity?.pid && row.start === firstIdentity?.start));
+  client = new DiscordFixture();
+  app = await startApplication(config, { discord: wireClient(), log: () => {} });
+  try {
+    const [, second] = descriptors();
+    assert.notEqual(second.descriptor.args[1], firstPath);
+    assert.equal(app.state.sessionId, 'discord-mcp-fixture-session');
+    await app.native.connection.agent.request('session/set_mode', { sessionId: app.native.sessionId!, modeId: 'fixture-idle' });
+    const receipts = app.state.db.prepare('SELECT status, origin_message_id FROM discord_deliveries ORDER BY id').all();
+    assert.deepEqual(receipts.map(row => Object.values(row)), [['confirmed', '901'], ['confirmed', '901'], ['confirmed', null], ['confirmed', null]]);
+  } finally { await app.stop(); }
+  assert.equal(app.native.remainingProcesses, 0);
 });

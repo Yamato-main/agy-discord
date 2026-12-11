@@ -11,7 +11,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { startSocketRecorder } from '../probes/socket-recorder.ts';
 
-const forwarder=fileURLToPath(new URL('../probes/socket-forwarder.ts',import.meta.url));
+const forwarder=fileURLToPath(new URL('../src/socket-forwarder.ts',import.meta.url));
 
 test('token-free stdio forwarder reaches only its private recorder and exits on disconnect', async () => {
   const output=await mkdtemp(join(tmpdir(),'agy-receipts-'));
