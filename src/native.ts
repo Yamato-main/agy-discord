@@ -1,6 +1,6 @@
 import type { Config } from './config.ts';
 import type { State } from './state.ts';
-import type { ClientConnection, McpServer, RequestPermissionRequest } from '@agentclientprotocol/sdk';
+import type { ClientConnection, ContentBlock, McpServer, RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import type { PermissionVerdict } from './permissions.ts';
 export interface NativeCallbacks { onText?: (text: string) => void; onPermission?: () => void; onLoss?: () => void; requestPermission?: (params: RequestPermissionRequest, signal?: AbortSignal) => PermissionVerdict | Promise<PermissionVerdict> }
 import { once } from 'node:events';
@@ -12,6 +12,7 @@ import { permissionResponse } from './permissions.ts';
 export class Native {
   declare config: Pick<Config, 'agy' | 'workspace'>; declare state: State; declare callbacks: NativeCallbacks;
   declare process?: OwnedProcess; declare connection: ClientConnection; declare outgoing?: Promise<void>;
+  declare inlinePng?: boolean;
   declare mcpServers: McpServer[]; declare sessionId?: string; declare turn?: Set<string>;
   declare started?: boolean; declare prompting?: boolean; declare closing?: boolean; declare closePromise?: Promise<void>;
   constructor(config: Pick<Config, 'agy' | 'workspace'>, state: State, callbacks: NativeCallbacks = {}) {
@@ -42,6 +43,9 @@ export class Native {
         protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'agy-discord', version: '0.0.0' },
       });
       if (init.protocolVersion !== 1) throw new Error('Agy did not negotiate ACP version 1.');
+      // Only this build has an observed, correct native response to inline PNG input.
+      this.inlinePng = init.agentInfo?.name === 'Antigravity ACP Server' && init.agentInfo.version === '1.5.25' &&
+        init.agentCapabilities?.promptCapabilities?.image === true;
       const saved = this.state.sessionId;
       if (saved !== undefined) {
         if (!init.agentCapabilities?.sessionCapabilities?.resume) throw new Error('Agy does not advertise explicit session resume.');
@@ -74,7 +78,7 @@ export class Native {
     }
     return response;
   }
-  async prompt(text: string) {
+  async prompt(input: string | ContentBlock[]) {
     if (!this.started || this.closing || this.prompting) throw new Error('Native conversation is unavailable or busy.');
     this.prompting = true;
     this.turn = new Set();
@@ -84,7 +88,7 @@ export class Native {
         this.state.saveSession(session.sessionId);
         this.sessionId = session.sessionId;
       }
-      return await this.connection.agent.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] });
+      return await this.connection.agent.request('session/prompt', { sessionId: this.sessionId, prompt: typeof input === 'string' ? [{ type: 'text', text: input }] : input });
     } finally { this.prompting = false; this.turn = undefined; }
   }
   get remainingProcesses() { return this.process?.remainingProcesses ?? 0; }

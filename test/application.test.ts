@@ -154,3 +154,44 @@ test('shutdown during owner DM setup cannot start a native process afterward', a
   assert.equal(existsSync(join(root, 'state', 'application.lock')), false);
   rmSync(root, { recursive: true, force: true });
 });
+
+test('owner attachment turns send staged paths and qualified PNG blocks through ACP across DM and guild routes', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'discord-app-media-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const agy = join(root, 'agy.ts');
+  writeFileSync(agy, `#!${process.execPath}\nimport ${JSON.stringify(new URL('./fixtures/conversation-agent.ts', import.meta.url).href)};\n`, { mode: 0o700 });
+  writeFileSync(join(root, 'png-capability'), '1.5.25');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==', 'base64');
+  const fetch = t.mock.method(globalThis, 'fetch', async (url: URL) => new Response(url.pathname.endsWith('.png') ? png : 'synthetic'));
+  const client = new DiscordFixture();
+  const app = await startApplication({ ownerId: '101', guildId: '700', workspace: root, stateDir: join(root, 'state'),
+    agy, token: 'synthetic' }, { discord: client as unknown as Client, log: () => {} });
+  const attachment = (id: string, name: string) => new Map([[id, { id, name, size: 1, url: `https://cdn.discordapp.com/attachments/900/${id}/${name}`,
+    contentType: name.endsWith('.png') ? 'image/png' : 'application/pdf' }]]);
+  try {
+    const dm = { ...client.message('901', ''), attachments: attachment('501', 'owner.png') };
+    await app.conversation.accept(dm);
+    const prior = { ...client.message('899', 'participant file'), guildId: '700', author: { id: '202', bot: false }, attachments: attachment('502', 'paper.pdf') };
+    const target = { ...client.message('900', 'bot reply'), guildId: '700', author: { id: '303', bot: true } };
+    const channel = { ...client.channel, type: 11, messages: { cache: new Map([['900', target]]),
+      async fetch() { return new Map([['899', prior], ['900', target]]); } } };
+    await app.conversation.accept({ ...client.message('902', '<@303> show the file'), guildId: '700', channel,
+      mentions: { users: new Set(['303']) } });
+    await app.conversation.accept({ ...client.message('903', 'summarize'), guildId: '700', channel, type: 19,
+      reference: { messageId: '900', channelId: '900', guildId: '700' } });
+    const prompts = readFileSync(join(root, 'requests.ndjson'), 'utf8').trim().split('\n')
+      .map(line => JSON.parse(line)).filter(row => row.method === 'session/prompt');
+    assert.equal(prompts.length, 3);
+    assert.equal(prompts[0].params.prompt[2].type, 'image');
+    assert.equal(prompts[0].params.prompt[2].data, png.toString('base64'));
+    assert.match(prompts[0].params.prompt[1].text, /Quoted attachment.*"message_id":"901".*"sender_id":"101"/);
+    for (const row of prompts.slice(1)) {
+      assert.equal(row.params.prompt.length, 1);
+      assert.match(row.params.prompt[0].text, /899_502_PARTICIPANT_.*paper\.pdf/);
+    }
+    assert.match(prompts[0].params.prompt[0].text, /no directive/);
+    assert.equal(existsSync(join(root, 'effects.ndjson')), false, 'an attachment-only turn must not grant tool permission');
+    assert.equal(fetch.mock.callCount(), 3);
+    assert.equal(app.state.sessionId, 'fixture-original-session');
+  } finally { await app.stop(); }
+});

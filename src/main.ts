@@ -9,6 +9,7 @@ import { State } from './state.ts';
 import { Native } from './native.ts';
 import { Conversation } from './conversation.ts';
 import { messageOptions } from './output.ts';
+import { Staging } from './attachments.ts';
 import { createPermissionPolicy } from './permissions.ts';
 
 export async function startApplication(config: Config, { discord, log = text => console.error(text) }: {discord?: Client; log?: (text: string) => void} = {}) {
@@ -18,6 +19,7 @@ export async function startApplication(config: Config, { discord, log = text => 
     allowedMentions: { parse: [], repliedUser: false }, rest: { retries: 0, timeout: 15000 },
   });
   let dm: DMChannel | undefined, native: Native | undefined, conversation: Conversation | undefined, stopPromise: Promise<void> | undefined, stopping = false, stage = 'Discord login';
+  let sweepTimer: ReturnType<typeof setInterval> | undefined;
   const startup = new AbortController();
   const notice = async (text: string) => {
     if (!dm) return false;
@@ -28,7 +30,7 @@ export async function startApplication(config: Config, { discord, log = text => 
   process.once('SIGINT', signal); process.once('SIGTERM', signal);
   function stop(reason = 'Application stopped.', failed = false) {
     return stopPromise ??= (async () => {
-      stopping = true; startup.abort(); conversation?.stop();
+      stopping = true; clearInterval(sweepTimer); startup.abort(); conversation?.stop();
       if (failed) process.exitCode = 1;
       log(reason);
       void notice(reason);
@@ -64,13 +66,20 @@ export async function startApplication(config: Config, { discord, log = text => 
       throw new Error('Owner DM delivery failed.');
     }
     if (stopping) throw new Error('Startup interrupted.');
+    stage = 'attachment staging';
+    const staging = new Staging(config.workspace);
+    staging.sweep();
+    sweepTimer = setInterval(() => {
+      try { staging.sweep(); } catch { log('Attachment staging sweep failed.'); }
+    }, 60 * 60 * 1000);
+    sweepTimer.unref();
     stage = 'Agy startup';
     native = new Native(config, state, {
       onText: text => conversation?.onText(text), onPermission: () => conversation?.onPermission(),
       requestPermission: params => conversation?.requestPermission(params) ?? 'deny',
       onLoss: () => { void stop('Agy connection lost. Submitted input has an uncertain outcome and will not be retried.', true); },
     });
-    conversation = new Conversation({ ownerId: config.ownerId, guildId: config.guildId, botId: bot.user.id, state, native,
+    conversation = new Conversation({ ownerId: config.ownerId, guildId: config.guildId, botId: bot.user.id, state, native, staging,
       permissionPolicy: createPermissionPolicy(config),
       onFatal: () => { void stop('Conversation stopped after an uncertain submission or delivery failure. Restart to resume the saved session.', true); } });
     await native.start();

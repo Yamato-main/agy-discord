@@ -17,7 +17,9 @@ const permission = (prompt = '') => send({ jsonrpc: '2.0', id: 'permission', met
 createInterface({ input: process.stdin }).on('line', line => {
   const m = JSON.parse(line);
   if (m.method) appendFileSync('requests.ndjson', JSON.stringify({ method: m.method, params: m.params }) + '\n');
-  if (m.method === 'initialize') reply(m.id, { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } });
+  if (m.method === 'initialize') reply(m.id, { protocolVersion: 1,
+    ...(existsSync('png-capability') ? { agentInfo: { name: 'Antigravity ACP Server', version: readFileSync('png-capability', 'utf8') } } : {}),
+    agentCapabilities: { sessionCapabilities: { resume: {} }, promptCapabilities: { image: existsSync('png-capability') } } });
   else if (m.method === 'session/new') reply(m.id, { sessionId });
   else if (m.method === 'session/resume') {
     if (m.params.sessionId !== sessionId) send({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: 'Unavailable fixture session' } });
@@ -29,7 +31,7 @@ createInterface({ input: process.stdin }).on('line', line => {
     const prompt = m.params.prompt.map((p: any) => p.text ?? '').join('\n');
     send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId,
       update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'PRIVATE_THOUGHT' } } } });
-    if (prompt.includes('PERMISSION')) {
+    if (prompt.includes('PERMISSION') || (existsSync('png-capability') && prompt.endsWith('Owner message:\n'))) {
       repeat = prompt.includes('REPEAT'); permission(prompt);
       if (prompt.includes('CANCEL')) send({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId: 'permission' } });
     } else if (prompt.includes('HANG')) return;

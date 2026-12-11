@@ -6,37 +6,41 @@ The intended scope is a thin adapter for one owner's direct messages and one
 private server, sharing a native Agy conversation. Agy remains responsible for
 reasoning, tools, background work, and memory.
 
-**Status: owner text DMs are connected to live Discord.** Owner text DMs use one warm native ACP
-connection. The application creates a conversation on first use, saves its exact
-ID in SQLite, and explicitly resumes that ID on restart. It does not fetch old
-Discord history or forward other users, bots, or webhooks. Set `DISCORD_GUILD_ID`
-to enable owner messages that explicitly mention the bot or directly reply to
-one of its messages in that server, including with the reply ping off. Replies
-stream into the originating channel or thread, sharing the same native session
-as DMs. Give the bot View Channel, Send Messages and, for threads, Send Messages
-in Threads in the intended channels. Give it Read Message History to resolve
-uncached reply targets. Only verified replies to this bot can summon it; deleted,
-inaccessible or mismatched references are ignored. Reply references select the
-recipient; their text and surrounding room history are not added as context.
-Server replies are visible to other members;
-explicitly request any private-context recall you want shared there. This uses
-Guilds, Guild Messages and privileged Message Content intents. Enable **Message
-Content Intent** under **Bot → Privileged Gateway Intents** in the Discord
-Developer Portal before setting `DISCORD_GUILD_ID`. Ping-off replies need that
-intent; startup reports a setup error if Discord rejects it. DM-only operation
-does not request it.
+Owner text DMs, guild mentions and direct replies were previously tested on
+live Discord. This checkout shares one warm native ACP conversation across those
+routes, saves its exact session ID in SQLite and explicitly resumes it on
+restart. Step 2A has fixture coverage for the context, attachment and response
+changes below.
+
+Set `DISCORD_GUILD_ID` to enable owner mentions or direct replies to the bot in
+that server, including replies with the ping off. Only verified replies to this
+bot can summon it on their own. Give the bot View Channel, Read Message History,
+Send Messages and Attach Files, plus Send Messages in Threads where needed.
+Guild routing requires Guilds, Guild Messages and privileged Message Content.
+Enable **Message Content Intent** in the Discord Developer Portal before
+setting `DISCORD_GUILD_ID`. DM-only operation does not request it.
+
+A guild summon fetches up to 15 messages before the triggering message in the
+same channel or thread, plus an accessible same-room reply target. The adapter
+sends bounded, attributed history and separates it from the current owner's
+exact message. Only the current owner message can summon the adapter. Earlier
+messages and files are quoted data. Tell server participants that recent
+messages and attachments can be included when the owner summons the bot.
+Replies stay in the originating room, where other members can read them.
 
 Ordinary inputs run serially. Discord message IDs are recorded before dispatch,
 including across restarts. Text streams through coalesced edits at a 1,250 ms
 cadence, with an immediate first send and final flush. Long replies split into
 messages of at most 2,000 UTF-16 units, preserving surrogate pairs and closing
-and reopening code fences. All sends and edits disable generated mentions.
+and reopening code fences. When the reply needs more than four chunks, Discord
+gets a short preview with the full reply in `reply.md`. All sends, edits and
+uploads disable generated mentions.
 
 During an admitted owner turn, ACP permission callbacks use application policy
 and select only the offered one-shot option IDs. Routine requests are approved;
 direct references to the bridge's state, token source, environment files and
 credential paths (`.ssh`, `.gnupg`, `.aws`) are rejected. Native access to
-`~/.gemini` remains available. File sending, kicks and emoji creation remain
+`~/.gemini` remains available. Agent-selected file sending, kicks and emoji creation remain
 unavailable until their disclosure and exact-target approval handlers exist.
 Missing options, policy errors, repeated tool-call IDs, cancelled callbacks and
 requests outside the active session/turn cannot grant approval. Rejections are
@@ -77,8 +81,15 @@ node --env-file=/absolute/path/to/private/agy-discord.env src/main.ts
 With variables already in the environment, `npm start` is equivalent. Startup
 stops if either startup DM cannot be delivered; check the owner ID, bot
 installation and DM privacy settings. Wait for the bot's ready DM, then send a
-text-only DM as the configured owner. Attachments
-are rejected with a notice. The application does not interpret bridge controls
+DM with text, an attachment, or both, as the configured owner. The adapter
+stages up to six attachments and 32 MiB per turn from verified Discord URLs in
+`AGY_WORKSPACE/.agy-discord-staging`. Current owner attachments get priority,
+then the reply target and recent history. Agy receives paths and skip reasons.
+PNG input is also sent inline when the agent identifies as Agy 1.5.25 and
+advertises image support, subject to a 2 MiB inline budget and dimension checks.
+Other files use their staged paths. A message with only attachments requests an
+acknowledgment and cannot grant an ACP permission callback. The adapter sweeps files older than 24 hours
+at startup and hourly, while preserving active turn files. The application does not interpret bridge controls
 such as `!new` in this milestone.
 
 `AGY_DISCORD_STATE_DIR` defaults to `~/.local/state/agy-discord`. It must be a
@@ -130,7 +141,7 @@ effect because the native child environment is filtered. Other Agy sessions and
 global customization settings remain unchanged. Qualify shutdown with the
 customizations enabled in your deployment.
 
-Participant routing, attachments/files, post-turn proactive completion, moderation, scheduling,
+Participant routing, agent-selected uploads, post-turn proactive completion, moderation, scheduling,
 service installation and broader native qualification remain deferred. Text
 notifications outside an active prompt are not published. There is no recurring
 scheduler or transcript reconstruction.
