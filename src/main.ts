@@ -1,23 +1,25 @@
+import type { Config } from './config.ts';
+import type { DMChannel } from 'discord.js';
 import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client, GatewayIntentBits, Partials, Events, ChannelType } from 'discord.js';
-import { loadConfig } from './config.mjs';
-import { State } from './state.mjs';
-import { Native } from './native.mjs';
-import { Conversation } from './conversation.mjs';
-import { messageOptions } from './output.mjs';
-import { createPermissionPolicy } from './permissions.mjs';
+import { loadConfig } from './config.ts';
+import { State } from './state.ts';
+import { Native } from './native.ts';
+import { Conversation } from './conversation.ts';
+import { messageOptions } from './output.ts';
+import { createPermissionPolicy } from './permissions.ts';
 
-export async function startApplication(config, { discord, log = text => console.error(text) } = {}) {
+export async function startApplication(config: Config, { discord, log = text => console.error(text) }: {discord?: Client; log?: (text: string) => void} = {}) {
   const state = new State(config);
   const bot = discord ?? new Client({
     intents: [GatewayIntentBits.DirectMessages, ...(config.guildId ? [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent] : [])], partials: [Partials.Channel],
     allowedMentions: { parse: [], repliedUser: false }, rest: { retries: 0, timeout: 15000 },
   });
-  let dm, native, conversation, stopPromise, stopping = false, stage = 'Discord login';
+  let dm: DMChannel | undefined, native: Native | undefined, conversation: Conversation | undefined, stopPromise: Promise<void> | undefined, stopping = false, stage = 'Discord login';
   const startup = new AbortController();
-  const notice = async text => {
+  const notice = async (text: string) => {
     if (!dm) return false;
     try { await dm.send(messageOptions(text)); return true; }
     catch { log('Owner DM status delivery failed.'); return false; }
@@ -73,7 +75,7 @@ export async function startApplication(config, { discord, log = text => console.
       onFatal: () => { void stop('Conversation stopped after an uncertain submission or delivery failure. Restart to resume the saved session.', true); } });
     await native.start();
     if (stopping) throw new Error('Startup interrupted.');
-    bot.on(Events.MessageCreate, message => { void conversation.accept(message); });
+    bot.on(Events.MessageCreate, message => { void conversation!.accept(message); });
     if (state.recovered && await notice(`${state.recovered} earlier input(s) have incomplete or uncertain outcomes. None were replayed.`)) {
       if (!stopping) state.acknowledgeRecovery();
     }
@@ -87,9 +89,9 @@ export async function startApplication(config, { discord, log = text => console.
     return { state, native, conversation, stop };
   } catch (error) {
     // SDK errors can include request data. Only our own native/binding errors reach the owner.
-    const detail = stage === 'Discord login' && config.guildId && error.message === 'Used disallowed intents' ?
+    const detail = stage === 'Discord login' && config.guildId && (error as Error).message === 'Used disallowed intents' ?
       ' Enable Message Content Intent for this bot in the Discord Developer Portal before enabling guild routing.' :
-      stage === 'Agy startup' || stage === 'ledger bot binding' ? ' ' + error.message : '';
+      stage === 'Agy startup' || stage === 'ledger bot binding' ? ' ' + (error as Error).message : '';
     const message = `Startup failed during ${stage}.${detail}`;
     await stop(message);
     throw new Error(message);
@@ -98,5 +100,5 @@ export async function startApplication(config, { discord, log = text => console.
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { await startApplication(loadConfig()); }
-  catch (error) { console.error(error.message); process.exitCode = 1; }
+  catch (error) { console.error((error as Error).message); process.exitCode = 1; }
 }

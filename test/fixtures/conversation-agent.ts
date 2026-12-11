@@ -1,12 +1,12 @@
 import { createInterface } from 'node:readline';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-const send = value => process.stdout.write(JSON.stringify(value) + '\n');
-const reply = (id, result) => send({ jsonrpc: '2.0', id, result });
-let pending, counter = 0, repeat = false, idlePermission = false;
+const send = (value: any) => process.stdout.write(JSON.stringify(value) + '\n');
+const reply = (id: any, result: any) => send({ jsonrpc: '2.0', id, result });
+let pending: any, counter = 0, repeat = false, idlePermission = false;
 const sessionId = 'fixture-original-session';
 const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
-const text = value => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId,
+const text = (value: any) => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId,
   update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: value } } } });
 const permission = (prompt = '') => send({ jsonrpc: '2.0', id: 'permission', method: 'session/request_permission', params: {
   sessionId: prompt.includes('WRONG_SESSION') ? 'foreign-session' : sessionId,
@@ -26,7 +26,7 @@ createInterface({ input: process.stdin }).on('line', line => {
     pending = m.id; idlePermission = true; permission();
   } else if (m.method === 'session/prompt') {
     pending = m.id;
-    const prompt = m.params.prompt.map(p => p.text ?? '').join('\n');
+    const prompt = m.params.prompt.map((p: any) => p.text ?? '').join('\n');
     send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId,
       update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'PRIVATE_THOUGHT' } } } });
     if (prompt.includes('PERMISSION')) {

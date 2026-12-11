@@ -5,52 +5,52 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realp
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { Native } from '../src/native.mjs';
-import { State } from '../src/state.mjs';
-import { createPermissionPolicy } from '../src/permissions.mjs';
-import { childEnvironment } from '../src/processes.mjs';
-import { startSocketRecorder } from './socket-recorder.mjs';
+import { Native } from '../src/native.ts';
+import { State } from '../src/state.ts';
+import { createPermissionPolicy } from '../src/permissions.ts';
+import { childEnvironment } from '../src/processes.ts';
+import { startSocketRecorder } from './socket-recorder.ts';
 
 const checkout = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
-const forwarder = fileURLToPath(new URL('./socket-forwarder.mjs', import.meta.url));
-const quote = text => "'" + text.replaceAll("'", "'\\''") + "'";
+const forwarder = fileURLToPath(new URL('./socket-forwarder.ts', import.meta.url));
+const quote = (text: string) => "'" + text.replaceAll("'", "'\\''") + "'";
 
-export async function qualifyPermissions({ command, output }) {
+export async function qualifyPermissions({ command, output }: {command?: string; output?: string}) {
   if (!isAbsolute(command ?? '') || !isAbsolute(output ?? '')) throw new Error('--agy and --output require absolute paths.');
-  const location = relative(checkout, realpathSync(dirname(output)));
+  const location = relative(checkout, realpathSync(dirname(output!)));
   if (!location || (!location.startsWith('..' + sep) && location !== '..' && !isAbsolute(location))) {
     throw new Error('Permission evidence must be outside the checkout.');
   }
-  const build = execFileSync(command, ['--version'], { encoding: 'utf8', env: childEnvironment() }).trim();
-  mkdirSync(output, { mode: 0o700 });
+  const build = execFileSync(command!, ['--version'], { encoding: 'utf8', env: childEnvironment() }).trim();
+  mkdirSync(output!, { mode: 0o700 });
   const workspace = `${output}/workspace`, stateDir = `${output}/state`;
   mkdirSync(workspace);
   // The opt-out is scoped to this captured test process, without changing native settings.
   const wrapper = `${output}/agy-probe`;
-  writeFileSync(wrapper, `#!/bin/sh\nexport TE_DISABLE=1\nexec ${quote(command)} "$@"\n`, { mode: 0o700 });
+  writeFileSync(wrapper, `#!/bin/sh\nexport TE_DISABLE=1\nexec ${quote(command!)} "$@"\n`, { mode: 0o700 });
   const config = { agy: wrapper, workspace, stateDir, ownerId: '101' };
   const policy = createPermissionPolicy(config);
-  const result = { verdict: 'INCOMPLETE', build, node: process.version,
+  const result: {verdict: string; cases: {id: string; callbacks: number; allowed: boolean}[]; sessionId?: string; remainingProcesses?: number; finishedAt?: string; [key: string]: unknown} = { verdict: 'INCOMPLETE', build, node: process.version,
     sourceHead: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: checkout, encoding: 'utf8' }).trim(),
     sourceHashes: Object.fromEntries(['package.json', 'package-lock.json', ...['src', 'probes'].flatMap(dir =>
-      readdirSync(`${checkout}/${dir}`).filter(name => name.endsWith('.mjs')).map(name => `${dir}/${name}`))].map(path =>
+      readdirSync(`${checkout}/${dir}`).filter(name => name.endsWith('.ts')).map(name => `${dir}/${name}`))].map(path =>
       [path, createHash('sha256').update(readFileSync(`${checkout}/${path}`)).digest('hex')])),
     startedAt: new Date().toISOString(), cases: [] };
   const save = () => writeFileSync(`${output}/manifest.json`, JSON.stringify(result, null, 2) + '\n');
   save();
   const receiptPath = `${output}/mcp.ndjson`;
-  let state, native, server, expected, callbacks = [];
+  let state, native, server, expected: {tool: string; args: Record<string, string | undefined>} | undefined, callbacks: {matches: boolean; decision: import('../src/permissions.ts').PermissionVerdict}[] = [];
   const toolName = 'discord-permission-probe';
-  const receipts = () => existsSync(receiptPath) ? readFileSync(receiptPath, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
+  const receipts = () => existsSync(receiptPath) ? readFileSync(receiptPath, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse as (text: string) => any) : [];
   try {
     state = new State(config);
     server = await startSocketRecorder({ receiptPath, generation: 'permission-checkpoint' });
     native = new Native(config, state, { requestPermission: params => {
-      const tool = params.toolCall;
+      const tool = params.toolCall as typeof params.toolCall & {name: string; rawInput: Record<string, unknown>};
       const name = tool.name === 'call_mcp_tool' && tool.rawInput?.ServerName === toolName
         ? tool.rawInput.ToolName : tool.name?.replace(`mcp_${toolName}_`, '');
-      const args = tool.name === 'call_mcp_tool' ? tool.rawInput.Arguments : tool.rawInput;
-      const matches = name === expected?.tool && Object.entries(expected.args).every(([key, value]) => args?.[key] === value);
+      const args = tool.name === 'call_mcp_tool' ? tool.rawInput.Arguments as Record<string, unknown> : tool.rawInput;
+      const matches = name === expected?.tool && Object.entries(expected!.args).every(([key, value]) => args?.[key] === value);
       const decision = matches ? policy(params) : 'deny';
       callbacks.push({ matches, decision });
       appendFileSync(`${output}/permissions.ndjson`, JSON.stringify({ matches, decision,
@@ -84,14 +84,14 @@ export async function qualifyPermissions({ command, output }) {
     assert.deepEqual(receipts().map(r => [r.tool, r.key ?? r.destination]), [['mark', 'ALLOW_ONCE'], ['discord_dm_owner', '101']]);
     result.sessionId = state.sessionId;
     result.verdict = 'PASS';
-  } catch (error) {
+  } catch (error: any) {
     result.verdict = 'FAIL'; throw error;
   } finally {
     try { await native?.close(); result.remainingProcesses = native?.remainingProcesses; }
-    catch (error) { result.verdict = 'FAIL'; throw error; }
+    catch (error: any) { result.verdict = 'FAIL'; throw error; }
     finally {
       try { await server?.cleanup(); }
-      catch (error) { result.verdict = 'FAIL'; throw error; }
+      catch (error: any) { result.verdict = 'FAIL'; throw error; }
       finally {
         state?.close({ keepLock: result.remainingProcesses !== 0 });
         result.finishedAt = new Date().toISOString(); save();

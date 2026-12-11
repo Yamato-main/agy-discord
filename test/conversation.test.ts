@@ -1,30 +1,31 @@
+import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ChannelType, MessageType, MessageReferenceType } from 'discord.js';
-import { State } from '../src/state.mjs';
-import { Conversation } from '../src/conversation.mjs';
+import { State } from '../src/state.ts';
+import { Conversation } from '../src/conversation.ts';
 
-function fixture(t, prompt) {
+function fixture(t: TestContext, prompt?: any): any {
   const root = mkdtempSync(join(tmpdir(), 'discord-conversation-'));
   const state = new State({ stateDir: join(root, 'state'), workspace: root, ownerId: '101' });
   t.after(() => { state.close(); rmSync(root, { recursive: true, force: true }); });
-  const calls = [], deliveries = [];
-  let active = 0, max = 0, conversation;
-  const native = { async prompt(text) { active++; max = Math.max(max, active); calls.push(text);
+  const calls: any = [], deliveries: any = [];
+  let active = 0, max = 0, conversation: any;
+  const native = { async prompt(text: any) { active++; max = Math.max(max, active); calls.push(text);
     try { return await prompt?.(text, conversation); } finally { active--; } } };
   conversation = new Conversation({ ownerId: '101', state, native, onFatal: () => {} });
   const message = (id = '901', channelId = '900') => ({ id, guildId: null, channelId,
     author: { id: '101', bot: false }, content: 'hello', attachments: new Map(),
-    channel: { type: 1, async send(options) { deliveries.push({ channelId, ...options });
-      return { async edit(next) { deliveries.push({ channelId, ...next }); } }; } } });
+    channel: { type: 1, async send(options: any) { deliveries.push({ channelId, ...options });
+      return { async edit(next: any) { deliveries.push({ channelId, ...next }); } }; } } });
   return { conversation, state, calls, deliveries, message, max: () => max };
 }
 
-function replyFixture(t, channelType = ChannelType.GuildText) {
-  const f = fixture(t, async (_, c) => c.onText('reply accepted'));
+function replyFixture(t: TestContext, channelType = ChannelType.GuildText): any {
+  const f = fixture(t, async (_: any, c: any) => c.onText('reply accepted'));
   Object.assign(f.conversation, { guildId: '700', botId: '303' });
   const message = { ...f.message(), guildId: '700', type: MessageType.Reply,
     mentions: { users: new Set() }, reference: { type: MessageReferenceType.Default,
@@ -54,7 +55,7 @@ test('uncached legacy reply reference is fetched once without forwarding its tex
   f.reply.channel.messages.cache.clear();
   f.target.content = 'DO_NOT_IMPORT_HISTORY';
   let fetches = 0;
-  f.reply.channel.messages.fetch = async options => {
+  f.reply.channel.messages.fetch = async (options: any) => {
     assert.equal(options.message, '800'); fetches++;
     return f.target;
   };
@@ -65,13 +66,13 @@ test('uncached legacy reply reference is fetched once without forwarding its tex
 
 test('reply scope and reference shape are checked before any history lookup', async t => {
   const changes = [
-    m => { m.author.id = '202'; }, m => { m.guildId = '701'; },
-    m => { m.author.bot = true; }, m => { m.webhookId = '404'; },
-    m => { m.channel.type = ChannelType.GroupDM; }, m => { m.type = MessageType.Default; },
-    m => { m.reference.type = MessageReferenceType.Forward; }, m => { m.reference.type = 99; },
-    m => { m.reference.channelId = '910'; }, m => { m.reference.guildId = '701'; },
-    m => { m.reference.messageId = undefined; }, m => { m.reference.messageId = 'invalid'; },
-    m => { m.reference = null; },
+    (m: any) => { m.author.id = '202'; }, (m: any) => { m.guildId = '701'; },
+    (m: any) => { m.author.bot = true; }, (m: any) => { m.webhookId = '404'; },
+    (m: any) => { m.channel.type = ChannelType.GroupDM; }, (m: any) => { m.type = MessageType.Default; },
+    (m: any) => { m.reference.type = MessageReferenceType.Forward; }, (m: any) => { m.reference.type = 99; },
+    (m: any) => { m.reference.channelId = '910'; }, (m: any) => { m.reference.guildId = '701'; },
+    (m: any) => { m.reference.messageId = undefined; }, (m: any) => { m.reference.messageId = 'invalid'; },
+    (m: any) => { m.reference = null; },
   ];
   for (const change of changes) {
     const f = replyFixture(t); change(f.reply);
@@ -87,10 +88,10 @@ test('reply scope and reference shape are checked before any history lookup', as
 
 test('unverified, deleted, inaccessible and mismatched reply targets cannot summon Agy', async t => {
   const targets = [() => undefined, () => null, () => ({ author: { id: '303', bot: true } }),
-    m => ({ ...m, author: { id: '202', bot: false } }), m => ({ ...m, id: '801' }),
-    m => ({ ...m, channelId: '910' }), m => ({ ...m, guildId: '701' }),
-    m => ({ ...m, webhookId: '404' }), m => ({ ...m, partial: true }),
-    m => ({ ...m, author: { id: '303', bot: false } })];
+    (m: any) => ({ ...m, author: { id: '202', bot: false } }), (m: any) => ({ ...m, id: '801' }),
+    (m: any) => ({ ...m, channelId: '910' }), (m: any) => ({ ...m, guildId: '701' }),
+    (m: any) => ({ ...m, webhookId: '404' }), (m: any) => ({ ...m, partial: true }),
+    (m: any) => ({ ...m, author: { id: '303', bot: false } })];
   for (const cached of [false, true]) for (const makeTarget of targets) {
     const f = replyFixture(t);
     const target = makeTarget(f.target);
@@ -130,7 +131,7 @@ test('a delayed reference preserves arrival order, deduplication and the origina
   f.reply.channel = { async send() { assert.fail('retargeted response'); } };
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(f.calls.length, 0); assert.equal(fetches, 1);
-  release(f.target); await Promise.all([first, duplicate, next]);
+  release!(f.target); await Promise.all([first, duplicate, next]);
   assert.equal(f.calls.length, 2); assert.equal(f.max(), 1);
   assert.ok(!f.calls[0].includes('MUTATED'));
   assert.match(f.calls[0], /"channel_id":"900"/);
@@ -144,7 +145,7 @@ test('stopping during reference lookup prevents submission and interrupts later 
   const first = f.conversation.accept(f.reply);
   const next = f.conversation.accept(f.message('902'));
   await new Promise(resolve => setImmediate(resolve));
-  f.conversation.stop(); release(f.target);
+  f.conversation.stop(); release!(f.target);
   await Promise.all([first, next]);
   assert.equal(f.calls.length, 0);
   assert.equal(f.state.status('901'), 'interrupted');
@@ -161,16 +162,16 @@ test('a reference lookup deadline releases the queue without accepting a late re
   await new Promise(resolve => setImmediate(resolve));
   t.mock.timers.tick(15000);
   await Promise.all([first, next]);
-  release(f.target); await new Promise(resolve => setImmediate(resolve));
+  release!(f.target); await new Promise(resolve => setImmediate(resolve));
   assert.equal(f.calls.length, 1);
   assert.equal(f.state.status('901'), 'interrupted');
   assert.equal(f.state.status('902'), 'completed');
 });
 
 test('only owner one-to-one DMs dispatch; guilds, bots, webhooks and other users do not', async t => {
-  const f = fixture(t, async (_, c) => c.onText('visible'));
-  const variants = [m => { m.author.id = '202'; }, m => { m.author.bot = true; },
-    m => { m.guildId = '700'; }, m => { m.channel.type = 3; }, m => { m.webhookId = '303'; }];
+  const f = fixture(t, async (_: any, c: any) => c.onText('visible'));
+  const variants = [(m: any) => { m.author.id = '202'; }, (m: any) => { m.author.bot = true; },
+    (m: any) => { m.guildId = '700'; }, (m: any) => { m.channel.type = 3; }, (m: any) => { m.webhookId = '303'; }];
   for (const change of variants) { const m = f.message(); change(m); await f.conversation.accept(m); }
   assert.equal(f.calls.length, 0); assert.equal(f.deliveries.length, 0);
   await f.conversation.accept(f.message());
@@ -180,7 +181,7 @@ test('only owner one-to-one DMs dispatch; guilds, bots, webhooks and other users
 test('inputs serialize, duplicates are claimed before dispatch and output stays in its original DM', async t => {
   let release;
   const held = new Promise(resolve => { release = resolve; });
-  const f = fixture(t, async (_, c) => { c.onText('first'); await held; c.onText(' final'); });
+  const f = fixture(t, async (_: any, c: any) => { c.onText('first'); await held; c.onText(' final'); });
   const first = f.conversation.accept(f.message('901', '900'));
   const queuedMessage = f.message('902', '910');
   const second = f.conversation.accept(queuedMessage);
@@ -189,18 +190,18 @@ test('inputs serialize, duplicates are claimed before dispatch and output stays 
   const duplicate = f.conversation.accept(f.message('901', '910'));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(f.calls.length, 1);
-  release(); await Promise.all([first, second, duplicate]);
+  release!(); await Promise.all([first, second, duplicate]);
   assert.equal(f.calls.length, 2); assert.equal(f.max(), 1);
-  assert.ok(!f.calls.some(text => text.includes('MUTATED')));
-  assert.deepEqual(f.deliveries.map(d => d.channelId), ['900', '900', '910', '910']);
+  assert.ok(!f.calls.some((text: any) => text.includes('MUTATED')));
+  assert.deepEqual(f.deliveries.map((d: any) => d.channelId), ['900', '900', '910', '910']);
 });
 
 test('permission denial is reported and leaves the next queued input usable', async t => {
-  const f = fixture(t, async (_, c) => { c.onPermission(); c.onText('result'); });
+  const f = fixture(t, async (_: any, c: any) => { c.onPermission(); c.onText('result'); });
   await f.conversation.accept(f.message('901'));
   await f.conversation.accept(f.message('902'));
   assert.equal(f.calls.length, 2);
-  assert.ok(f.deliveries.some(d => d.content.includes('permission') && d.content.includes('could not proceed')));
+  assert.ok(f.deliveries.some((d: any) => d.content.includes('permission') && d.content.includes('could not proceed')));
 });
 
 test('uncertain submissions are never retried and queued input is interrupted', async t => {
@@ -222,12 +223,12 @@ test('a failed durable claim stops admission before any native submission', asyn
 });
 
  test('server dispatch requires owner, configured guild and explicit bot mention; replies stay in channel', async t => {
-  const f = fixture(t, async (_, c) => c.onText('server reply'));
+  const f = fixture(t, async (_: any, c: any) => c.onText('server reply'));
   Object.assign(f.conversation, { guildId: '700', botId: '303' });
   const server = () => ({ ...f.message(), guildId: '700', content: '<@303> hello',
     mentions: { users: new Set(['303']) }, channel: { ...f.message().channel, type: 0 } });
-  for (const change of [m => { m.author.id = '202'; }, m => { m.guildId = '701'; },
-    m => { m.content = 'hello'; }, m => { m.webhookId = '808'; }, m => { m.author.bot = true; }]) {
+  for (const change of [(m: any) => { m.author.id = '202'; }, (m: any) => { m.guildId = '701'; },
+    (m: any) => { m.content = 'hello'; }, (m: any) => { m.webhookId = '808'; }, (m: any) => { m.author.bot = true; }]) {
     const m = server(); change(m); await f.conversation.accept(m);
   }
   assert.equal(f.calls.length, 0);

@@ -33,7 +33,7 @@
 
 ## Verification
 
-- During development, run the affected tests with `node --test test/<file>.test.mjs`.
+- During development, run the affected tests with `node --test test/<file>.test.ts`.
   Run `npm test` before handing off a code change. Documentation-only edits need
   a content and diff review, not a test run.
 - Keep tests that protect meaningful behavior or a regression. Exercise the real

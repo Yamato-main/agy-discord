@@ -1,11 +1,12 @@
+import type { TestContext } from 'node:test';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { State } from '../src/state.mjs';
+import { State } from '../src/state.ts';
 
-function setup(t) {
+function setup(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'discord-state-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return { stateDir: join(root, 'state'), workspace: root, ownerId: '101' };

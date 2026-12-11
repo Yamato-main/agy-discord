@@ -1,3 +1,5 @@
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+export interface ProcessIdentity { pid: number; ppid: number; group: number; start: string }
 import { spawn, execFileSync } from 'node:child_process';
 
 export function childEnvironment(source = process.env) {
@@ -15,11 +17,14 @@ export function processInventory() {
     return { pid: Number(parts[0]), ppid: Number(parts[1]), group: Number(parts[2]), start: parts.slice(3).join(' ') };
   });
 }
-const identity = row => row.pid + ':' + row.start;
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const identity = (row: ProcessIdentity) => row.pid + ':' + row.start;
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 export class OwnedProcess {
-  constructor(command, args, cwd) {
+  declare baseline: Set<string>; declare owned: Map<string, ProcessIdentity>; declare child: ChildProcessWithoutNullStreams;
+  declare timer: ReturnType<typeof setInterval>; declare exited?: boolean; declare launchIdentity?: string;
+  declare trackingError?: unknown; declare remainingProcesses?: number;
+  constructor(command: string, args: string[], cwd: string) {
     if (process.platform === 'win32') throw new Error('Process ownership currently requires macOS or Linux.');
     this.baseline = new Set(processInventory().map(identity));
     this.owned = new Map();
@@ -40,7 +45,7 @@ export class OwnedProcess {
         this.launchIdentity = identity(launch); this.owned.set(this.launchIdentity, launch);
       }
     }
-    const parents = new Set([...this.owned.keys()].filter(key => current.has(key)).map(key => current.get(key).pid));
+    const parents = new Set([...this.owned.keys()].filter(key => current.has(key)).map(key => current.get(key)!.pid));
     const groupAnchored = [...this.owned.keys()].some(key => current.get(key)?.group === this.child.pid);
     let changed = true;
     while (changed) {
@@ -52,7 +57,7 @@ export class OwnedProcess {
     }
     return rows.filter(row => this.owned.has(identity(row)));
   }
-  async waitForCleanup(ms) {
+  async waitForCleanup(ms: number) {
     const end = Date.now() + ms;
     do {
       if (!this.track().length) return true;
@@ -65,11 +70,11 @@ export class OwnedProcess {
     if (!this.child.pid) return;
     this.child.stdin.end();
     if (!await this.waitForCleanup(1500)) {
-      for (const signal of ['SIGTERM', 'SIGKILL']) {
+      for (const signal of ['SIGTERM', 'SIGKILL'] as const) {
         for (const row of this.track().reverse()) {
           // Recheck PID and start time immediately before signaling an owned process.
           if (processInventory().some(now => identity(now) === identity(row))) {
-            try { process.kill(row.pid, signal); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+            try { process.kill(row.pid, signal); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
           }
         }
         if (await this.waitForCleanup(1000)) break;

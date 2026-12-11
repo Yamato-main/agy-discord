@@ -1,12 +1,14 @@
-export const messageOptions = content => ({ content, allowedMentions: { parse: [], repliedUser: false } });
+export interface ReplyMessage { edit(options: ReturnType<typeof messageOptions>): Promise<unknown> }
+export interface ReplyChannel { send(options: ReturnType<typeof messageOptions>): Promise<ReplyMessage> }
+export const messageOptions = (content: string) => ({ content, allowedMentions: { parse: [] as never[], repliedUser: false } });
 
-export function splitText(text, limit = 2000) { return parts(text, 0, limit).map(part => part.content); }
+export function splitText(text: string, limit = 2000) { return parts(text, 0, limit).map(part => part.content); }
 
-function parts(text, offset = 0, limit = 2000) {
-  const transitions = [];
-  let fence;
+function parts(text: string, offset = 0, limit = 2000) {
+  const transitions: { start: number; end: number; fence: {marker: string; header: string} | undefined }[] = [];
+  let fence: { marker: string; header: string } | undefined;
   for (const match of text.matchAll(/^ {0,3}(`{3,}|~{3,})([^\n]*)(?:\n|$)/gm)) {
-    const [, marker, info] = match;
+    const [, marker, info] = match as typeof match & [string, string, string];
     if (!fence && marker.length * 2 + info.length + 2 < limit - 16 && !(marker[0] === '`' && info.includes('`'))) {
       fence = { marker, header: marker + info };
     } else if (fence && marker[0] === fence.marker[0] && marker.length >= fence.marker.length && !info.trim()) {
@@ -14,7 +16,7 @@ function parts(text, offset = 0, limit = 2000) {
     } else continue;
     transitions.push({ start: match.index, end: match.index + match[0].length, fence });
   }
-  const stateAt = end => transitions.findLast(t => t.end <= end)?.fence;
+  const stateAt = (end: number) => transitions.findLast(t => t.end <= end)?.fence;
   const chunks = [];
   let start = offset;
   while (start < text.length) {
@@ -25,7 +27,7 @@ function parts(text, offset = 0, limit = 2000) {
     for (;;) {
       const splitFence = transitions.find(t => t.start < end && t.end > end && t.start > start);
       if (splitFence) end = splitFence.start;
-      if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+      if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1]!)) end--;
       const current = stateAt(end);
       suffix = current ? '\n' + current.marker : '';
       if (prefix.length + end - start + suffix.length <= limit) break;
@@ -45,14 +47,18 @@ function parts(text, offset = 0, limit = 2000) {
 }
 
 export class TextStream {
-  constructor(channel, intervalMs = 1250) {
+  declare channel: ReplyChannel; declare intervalMs: number; declare text: string;
+  declare messages: {message: ReplyMessage; content: string}[]; declare committed: number; declare offset: number;
+  declare finished?: boolean; declare error?: unknown; declare dirty?: boolean;
+  declare running?: Promise<void>; declare timer?: ReturnType<typeof setTimeout>;
+  constructor(channel: ReplyChannel, intervalMs = 1250) {
     this.channel = channel;
     this.intervalMs = intervalMs;
     this.text = '';
     this.messages = [];
     this.committed = 0; this.offset = 0;
   }
-  append(text) {
+  append(text: string) {
     if (this.finished || this.error) return;
     this.text += text;
     this.dirty = true;
@@ -72,17 +78,17 @@ export class TextStream {
       if (this.dirty && !this.error) this.schedule();
     });
   }
-  async publish(text) {
+  async publish(text: string) {
     const chunks = parts(text, this.offset);
     for (let i = 0; i < chunks.length; i++) {
-      const content = chunks[i].content.trim() ? chunks[i].content : '\u200B';
+      const content = chunks[i]!.content.trim() ? chunks[i]!.content : '\u200B';
       const previous = this.messages[this.committed + i];
       if (!previous) this.messages.push({ message: await this.channel.send(messageOptions(content)), content });
       else if (previous.content !== content) {
         await previous.message.edit(messageOptions(content)); previous.content = content;
       }
     }
-    if (chunks.length > 1) this.offset = chunks.at(-2).end;
+    if (chunks.length > 1) this.offset = chunks.at(-2)!.end;
     this.committed = Math.max(0, this.messages.length - 1);
   }
   async finish() {

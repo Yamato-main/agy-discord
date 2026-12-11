@@ -2,16 +2,16 @@ import { accessSync, constants, readFileSync, realpathSync, statSync } from 'nod
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 
-export function loadConfig(env = process.env) {
-  const ownerId = env.DISCORD_OWNER_ID;
-  if (!/^[1-9]\d{0,19}$/.test(ownerId ?? '') || BigInt(ownerId) > 18446744073709551615n) {
+export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
+  const ownerId = env.DISCORD_OWNER_ID!;
+  if (!/^[1-9]\d{0,19}$/.test(ownerId ?? '') || BigInt(ownerId!) > 18446744073709551615n) {
     throw new Error('DISCORD_OWNER_ID must be a Discord user ID.');
   }
   const guildId = env.DISCORD_GUILD_ID || undefined;
   if (guildId && (!/^[1-9]\d{0,19}$/.test(guildId) || BigInt(guildId) > 18446744073709551615n)) {
     throw new Error('DISCORD_GUILD_ID must be a Discord server ID.');
   }
-  function localPath(key, kind) {
+  function localPath(key: string, kind: string) {
     const value = env[key];
     if (!value || !isAbsolute(value)) throw new Error(`${key} must be an absolute path.`);
     try {
@@ -40,3 +40,5 @@ export function loadConfig(env = process.env) {
   if (!isAbsolute(stateDir)) throw new Error('AGY_DISCORD_STATE_DIR must be an absolute path.');
   return { ownerId, guildId, workspace, agy, stateDir, token, tokenFile };
 }
+
+export type Config = Omit<ReturnType<typeof loadConfig>, 'guildId' | 'tokenFile'> & { guildId?: string; tokenFile?: string };

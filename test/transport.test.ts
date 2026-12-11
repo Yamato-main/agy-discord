@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
-const script=fileURLToPath(new URL('../probes/transport.mjs',import.meta.url));
+const script=fileURLToPath(new URL('../probes/transport.ts',import.meta.url));
 const repo=resolve(fileURLToPath(new URL('..',import.meta.url)));
 
 test('transport CLI refuses output inside the checkout before starting Agy', () => {
@@ -33,7 +33,7 @@ test('transport helpers can be imported from a stdin script without running the 
 });
 
 test('an abandoned test worker exits when its parent disconnects', {timeout:3000}, async () => {
-  const child=fork(fileURLToPath(new URL('../probes/transport-worker.mjs',import.meta.url)),{stdio:['ignore','ignore','ignore','ipc']});
+  const child=fork(fileURLToPath(new URL('../probes/transport-worker.ts',import.meta.url)),{stdio:['ignore','ignore','ignore','ipc']});
   const exited=once(child,'exit');
   await once(child,'spawn');
   let deadline;

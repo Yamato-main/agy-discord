@@ -1,6 +1,7 @@
+import type { TestContext } from 'node:test';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { childEnvironment, sanitizeEvent, withAgy } from '../probes/client.mjs';
+import { childEnvironment, sanitizeEvent, withAgy } from '../probes/client.ts';
 
 test('child environment excludes service credentials and preserves locale', () => {
   assert.deepEqual(childEnvironment({ HOME: '/synthetic', PATH: '/bin', LANG: 'en_US.UTF-8', LC_ALL: 'C', DISCORD_TOKEN: 'private', ANTIGRAVITY_LS_ADDRESS: 'private' }),
@@ -31,12 +32,12 @@ test('client keeps receiving updates after end_turn and defaults to cancelling p
       if(m.id==='permission' && m.result) update(m.result.outcome.outcome);
     });
   `;
-  const updates = [];
-  const cancelled = Promise.withResolvers();
-  await withAgy({ command: process.execPath, args: ['-e', fakeAgent], cwd: process.cwd(), onUpdate: p => {
+  const updates: any = [];
+  const cancelled = Promise.withResolvers<void>();
+  await withAgy({ command: process.execPath, args: ['-e', fakeAgent], cwd: process.cwd(), onUpdate: (p: any) => {
     updates.push(p.update.content.text);
     if (p.update.content.text === 'cancelled') cancelled.resolve();
-  } }, async agent => {
+  } }, async (agent: any) => {
     await agent.request('initialize', { protocolVersion: 1, clientCapabilities: {} });
     const result = await agent.request('session/prompt', { sessionId: 'test', prompt: [{type:'text', text:'synthetic'}] });
     assert.equal(result.stopReason, 'end_turn');
@@ -50,22 +51,22 @@ test('a missing executable rejects cleanly', async () => {
 });
 
 test('a deadline closes a stalled probe without retrying its request', async () => {
-  const outgoing = [];
+  const outgoing: any = [];
   await assert.rejects(withAgy({command:process.execPath,args:['-e','process.stdin.resume()'],cwd:process.cwd(),timeoutMs:100,
-    onEvent:e=>{if(e.direction==='out')outgoing.push(e);}}, async agent => {
+    onEvent:(e: any)=>{if(e.direction==='out')outgoing.push(e);}}, async (agent: any) => {
     await agent.request('initialize',{protocolVersion:1,clientCapabilities:{}});
   }), /outcome uncertain/);
-  assert.equal(outgoing.filter(e=>e.method==='initialize').length,1);
+  assert.equal(outgoing.filter((e: any)=>e.method==='initialize').length,1);
 });
 
 test('stderr redaction survives credentials split between writes', async () => {
   const secret = 'AIza' + 'b'.repeat(35);
-  const events = [];
-  const received = Promise.withResolvers();
+  const events: any = [];
+  const received = Promise.withResolvers<void>();
   const script = `process.stdin.resume(); process.stderr.write(${JSON.stringify(secret.slice(0,12))}); setTimeout(()=>process.stderr.write(${JSON.stringify(secret.slice(12)+'\n')}),20);`;
-  await withAgy({command:process.execPath,args:['-e',script],cwd:process.cwd(),onEvent:e=>{
+  await withAgy({command:process.execPath,args:['-e',script],cwd:process.cwd(),onEvent:(e: any)=>{
     events.push(e);
-    if (events.filter(e=>e.direction==='stderr').map(e=>e.text).join('').includes('\n')) received.resolve();
+    if (events.filter((e: any)=>e.direction==='stderr').map((e: any)=>e.text).join('').includes('\n')) received.resolve();
   }}, async () => { await received.promise; });
-  assert.ok(!events.filter(e=>e.direction==='stderr').map(e=>e.text).join('').includes(secret));
+  assert.ok(!events.filter((e: any)=>e.direction==='stderr').map((e: any)=>e.text).join('').includes(secret));
 });

@@ -1,3 +1,4 @@
+import type { TestContext } from 'node:test';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -11,13 +12,13 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
-import { createRecorder } from '../probes/recorder.mjs';
+import { createRecorder } from '../probes/recorder.ts';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const RECORDER_CLI_PATH = path.resolve(__dirname, '../probes/recorder.mjs');
+const RECORDER_CLI_PATH = path.resolve(__dirname, '../probes/recorder.ts');
 
-const cleanupFns = [];
+const cleanupFns: any = [];
 
 function makeTempReceiptPath(filename = 'receipts.jsonl') {
   const dir = mkdtempSync(path.join(tmpdir(), 'agy-recorder-test-'));
@@ -25,7 +26,7 @@ function makeTempReceiptPath(filename = 'receipts.jsonl') {
   return path.join(dir, filename);
 }
 
-function readReceipts(receiptPath) {
+function readReceipts(receiptPath: any) {
   if (!existsSync(receiptPath)) {
     return [];
   }
@@ -36,14 +37,14 @@ function readReceipts(receiptPath) {
   return raw.split('\n').map((line) => JSON.parse(line));
 }
 
-function parseToolJson(result) {
+function parseToolJson(result: any) {
   assert.ok(Array.isArray(result.content) && result.content.length > 0);
-  const textBlock = result.content.find((item) => item.type === 'text');
+  const textBlock = result.content.find((item: any) => item.type === 'text');
   assert.ok(textBlock, 'expected text content block');
   return JSON.parse(textBlock.text);
 }
 
-async function connectInMemory(recorder) {
+async function connectInMemory(recorder: any) {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'test-client', version: '1.0.0' });
   await recorder.connect(serverTransport);
@@ -316,7 +317,7 @@ describe('MCP probe recorder', () => {
     });
     const client = new Client({ name: 'cli-test-client', version: '1.0.0' });
 
-    const protocolErrors = [];
+    const protocolErrors: any = [];
     transport.onerror = (err) => protocolErrors.push(err);
 
     cleanupFns.push(async () => {
@@ -351,9 +352,9 @@ describe('MCP probe recorder', () => {
         'g1',
       ]),
       (err) => {
-        assert.notEqual(err.code, 0);
-        assert.equal(err.stdout, '');
-        assert.match(err.stderr, /absolute/i);
+        assert.notEqual((err as NodeJS.ErrnoException).code, 0);
+        assert.equal((err as {stdout: string}).stdout, '');
+        assert.match((err as {stderr: string}).stderr, /absolute/i);
         return true;
       }
     );
@@ -362,9 +363,9 @@ describe('MCP probe recorder', () => {
     await assert.rejects(
       execFileAsync(process.execPath, [RECORDER_CLI_PATH, '--receipts', receiptPath]),
       (err) => {
-        assert.notEqual(err.code, 0);
-        assert.equal(err.stdout, '');
-        assert.match(err.stderr, /generation/i);
+        assert.notEqual((err as NodeJS.ErrnoException).code, 0);
+        assert.equal((err as {stdout: string}).stdout, '');
+        assert.match((err as {stderr: string}).stderr, /generation/i);
         return true;
       }
     );

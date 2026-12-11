@@ -2,13 +2,13 @@ import { createServer } from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { createRecorder } from './recorder.mjs';
+import { createRecorder } from './recorder.ts';
 
-export async function startHttpRecorder(options) {
+export async function startHttpRecorder(options: Parameters<typeof createRecorder>[0]) {
   const token = randomBytes(32).toString('hex');
   const expected = Buffer.from(`Bearer ${token}`);
   const sessions = new Map();
-  const recorders = new Set();
+  const recorders = new Set<ReturnType<typeof createRecorder>>();
   const counts = { total: 0, unauthorized: 0 };
   const server = createServer(async (req, res) => {
     counts.total++;
@@ -19,7 +19,7 @@ export async function startHttpRecorder(options) {
       res.writeHead(401).end();
       return;
     }
-    if (req.url !== '/mcp' || req.headers.host !== `127.0.0.1:${server.address().port}` || req.headers.origin) {
+    if (req.url !== '/mcp' || req.headers.host !== `127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}` || req.headers.origin) {
       req.resume();
       res.writeHead(403).end();
       return;
@@ -45,7 +45,7 @@ export async function startHttpRecorder(options) {
         transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: randomUUID,
           enableJsonResponse: true,
-          onsessioninitialized: id => sessions.set(id, transport),
+          onsessioninitialized: (id => sessions.set(id, transport)) as (id: string) => void,
         });
         await recorder.connect(transport);
       }
@@ -59,11 +59,11 @@ export async function startHttpRecorder(options) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   return {
-    url: `http://127.0.0.1:${server.address().port}/mcp`, token, counts, recorders,
+    url: `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}/mcp`, token, counts, recorders,
     async close() {
       await Promise.all([...recorders].map(recorder => recorder.close()));
       server.closeAllConnections();
-      await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     },
   };
 }

@@ -1,11 +1,14 @@
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ClientContext, RequestPermissionRequest, RequestPermissionResponse, SessionNotification } from '@agentclientprotocol/sdk';
+interface AgyOptions { command?: string; args?: string[]; cwd: string; onEvent?: (event: Record<string, any>) => void; onUpdate?: (update: SessionNotification) => void; requestPermission?: (params: RequestPermissionRequest, requestId: string | number | null) => Promise<RequestPermissionResponse>; timeoutMs?: number }
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import { client, ndJsonStream } from '@agentclientprotocol/sdk';
-import { childEnvironment } from '../src/processes.mjs';
+import { childEnvironment } from '../src/processes.ts';
 export { childEnvironment };
 
-export function sanitizeEvent(value) {
+export function sanitizeEvent(value: any): any {
   if (value?.params?.update?.sessionUpdate === 'agent_thought_chunk') return null;
   if (typeof value === 'string') return value
     .replace(/Bearer\s+[^\s"']+/gi, 'Bearer [REDACTED]')
@@ -17,15 +20,15 @@ export function sanitizeEvent(value) {
     [key, /authorization|token|password|secret|credential|cookie|api.?key/i.test(key) ? '[REDACTED]' : sanitizeEvent(item)]));
 }
 
-export async function withAgy({ command = 'agy', args = ['acp'], cwd,
+export async function withAgy<T>({ command = 'agy', args = ['acp'], cwd,
   onEvent = () => {}, onUpdate = () => {}, requestPermission = async () => ({ outcome: { outcome: 'cancelled' } }),
-  timeoutMs = 180_000 }, run) {
+  timeoutMs = 180_000 }: AgyOptions, run: (agent: ClientContext, child: ChildProcessWithoutNullStreams) => Promise<T>) {
   const started = performance.now();
-  const record = (direction, message) => {
+  const record = (direction: any, message: any) => {
     const safe = sanitizeEvent(message);
     if (safe !== null) onEvent({ time: new Date().toISOString(), monotonicMs: performance.now() - started, direction, ...safe });
   };
-  const tap = direction => {
+  const tap = (direction: any) => {
     let pending = '';
     const decoder = new TextDecoder();
     return new TransformStream({ transform(chunk, controller) {
@@ -66,8 +69,8 @@ export async function withAgy({ command = 'agy', args = ['acp'], cwd,
   record('process', { event: 'spawn', pid: child.pid, command, args, cwd });
   const outputTap = tap('out');
   const outgoing = outputTap.readable.pipeTo(Writable.toWeb(child.stdin)).catch(() => {});
-  const stream = ndJsonStream(outputTap.writable, Readable.toWeb(child.stdout).pipeThrough(tap('in')));
-  const connection = client({ name: 'agy-discord-probe', version: '0.0.0' })
+  const stream = ndJsonStream(outputTap.writable, (Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>).pipeThrough(tap('in')));
+  const connection = client({ name: 'agy-discord-probe', version: '0.0.0' } as Parameters<typeof client>[0])
     .onNotification('session/update', ctx => onUpdate(ctx.params))
     .onRequest('session/request_permission', ctx => requestPermission(ctx.params, ctx.requestId))
     .connect(stream);

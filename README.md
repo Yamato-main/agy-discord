@@ -71,7 +71,7 @@ with the native CLI before starting this application.
 
 ```sh
 npm ci --ignore-scripts
-node --env-file=/absolute/path/to/private/agy-discord.env src/main.mjs
+node --env-file=/absolute/path/to/private/agy-discord.env src/main.ts
 ```
 
 With variables already in the environment, `npm start` is equivalent. Startup
@@ -137,7 +137,9 @@ scheduler or transcript reconstruction.
 
 ## Development
 
-Requires Node.js 24 or later.
+Requires Node.js 24 or later. TypeScript runs directly through Node's native
+type stripping; there is no build step or emitted output. `npm test` runs strict
+`tsc --noEmit` checking before the existing fixture suite.
 
 ```sh
 npm ci --ignore-scripts

@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, symlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createPermissionPolicy, permissionResponse } from '../src/permissions.mjs';
+import { createPermissionPolicy, permissionResponse } from '../src/permissions.ts';
 
-const request = (name, rawInput = {}) => ({ toolCall: { name, rawInput } });
-const options = [{ kind: 'allow_always', optionId: 'forever' },
+const request = (name: string, rawInput: unknown = {}): any => ({ toolCall: { name, rawInput } });
+const options: any = [{ kind: 'allow_always', optionId: 'forever' },
   { kind: 'reject_once', optionId: 'no-this-time' }, { kind: 'allow_once', optionId: 'yes-this-time' }];
 
 test('permission decisions select offered one-shot IDs and never persistent permission', () => {
@@ -14,7 +14,7 @@ test('permission decisions select offered one-shot IDs and never persistent perm
   assert.deepEqual(permissionResponse(options, 'deny'), { outcome: { outcome: 'selected', optionId: 'no-this-time' } });
   for (const [offered, decision] of [[options.slice(0, 1), 'allow'], [options, 'ask'], [options, undefined],
     [[...options, { kind: 'reject_always', optionId: 'yes-this-time' }], 'allow']]) {
-    assert.deepEqual(permissionResponse(offered, decision), { outcome: { outcome: 'cancelled' } });
+    assert.deepEqual(permissionResponse(offered as any, decision as any), { outcome: { outcome: 'cancelled' } });
   }
 });
 
@@ -28,7 +28,7 @@ test('policy allows routine operations and in-turn completion DMs, but leaves ga
     assert.equal(policy(request('call_mcp_tool', { ServerName: 'discord-probe', ToolName: name, Arguments: {} })), 'deny');
   }
   for (const malformed of [{}, request('', {}), request('run_command', null), request('call_mcp_tool', {}),
-    request('run_command', { CommandLine: 'x'.repeat(65536) })]) assert.equal(policy(malformed), 'deny');
+    request('run_command', { CommandLine: 'x'.repeat(65536) })]) assert.equal(policy(malformed as any), 'deny');
 });
 
 test('direct credential and bridge-state references are denied before routine allowance, including aliases', t => {

@@ -11,7 +11,7 @@ const SYNTHETIC_OWNER_ID = '101';
 const KEY_SCHEMA = z.string().min(1).max(256);
 const TEXT_SCHEMA = z.string().min(1).max(2000);
 
-function toolJsonResult(payload, isError = false) {
+function toolJsonResult(payload: any, isError = false): import('@modelcontextprotocol/sdk/types.js').CallToolResult {
   return {
     ...(isError ? { isError: true } : {}),
     content: [{ type: 'text', text: JSON.stringify(payload) }],
@@ -23,7 +23,7 @@ function toolJsonResult(payload, isError = false) {
  * Create a synthetic MCP probe recorder server bound to an explicit receipt file
  * and generation label. Never touches Discord, network, or any other file.
  */
-export function createRecorder({ receiptPath, generation } = {}) {
+export function createRecorder({ receiptPath, generation }: {receiptPath?: string; generation?: string} = {}) {
   if (typeof receiptPath !== 'string' || receiptPath.length === 0) {
     throw new TypeError('receiptPath must be a non-empty string');
   }
@@ -34,12 +34,12 @@ export function createRecorder({ receiptPath, generation } = {}) {
   let seq = 0;
   let closed = false;
   let parentEnsured = false;
-  const heldByKey = new Map();
-  const waitersByKey = new Map();
+  const heldByKey = new Map<string, Set<{finish(outcome: string): void}>>();
+  const waitersByKey = new Map<string, Set<{reject(error: Error): void; resolve(): void}>>();
 
-  function appendReceipt(kind, tool, fields) {
+  function appendReceipt(kind: any, tool: any, fields: any) {
     if (!parentEnsured) {
-      mkdirSync(path.dirname(receiptPath), { recursive: true });
+      mkdirSync(path.dirname(receiptPath!), { recursive: true });
       parentEnsured = true;
     }
     const receipt = {
@@ -50,7 +50,7 @@ export function createRecorder({ receiptPath, generation } = {}) {
       generation,
       ...fields,
     };
-    const fd = openSync(receiptPath, 'a');
+    const fd = openSync(receiptPath!, 'a');
     try {
       writeSync(fd, `${JSON.stringify(receipt)}\n`, null, 'utf8');
       fsyncSync(fd);
@@ -60,7 +60,7 @@ export function createRecorder({ receiptPath, generation } = {}) {
     return receipt;
   }
 
-  function resolveHeld(key, outcome) {
+  function resolveHeld(key: any, outcome: any) {
     const targets =
       key === undefined
         ? Array.from(heldByKey.values()).flatMap((set) => Array.from(set))
@@ -72,7 +72,7 @@ export function createRecorder({ receiptPath, generation } = {}) {
     return targets.length;
   }
 
-  function rejectAllWaiters(error) {
+  function rejectAllWaiters(error: any) {
     for (const waiters of waitersByKey.values()) {
       for (const waiter of Array.from(waiters)) {
         waiter.reject(error);
@@ -81,7 +81,7 @@ export function createRecorder({ receiptPath, generation } = {}) {
     waitersByKey.clear();
   }
 
-  function notifyWaiters(key) {
+  function notifyWaiters(key: any) {
     const waiters = waitersByKey.get(key);
     if (!waiters || waiters.size === 0) {
       return;
@@ -92,7 +92,7 @@ export function createRecorder({ receiptPath, generation } = {}) {
     }
   }
 
-  function waitForBarrier(key, signal) {
+  function waitForBarrier(key: any, signal: any) {
     if (closed || signal?.aborted) {
       return Promise.resolve('cancelled');
     }
@@ -106,7 +106,7 @@ export function createRecorder({ receiptPath, generation } = {}) {
       }
 
       const entry = {
-        finish(outcome) {
+        finish(outcome: any) {
           if (settled) {
             return;
           }
@@ -134,7 +134,7 @@ export function createRecorder({ receiptPath, generation } = {}) {
   const server = new McpServer(
     { name: 'agy-discord-probe-recorder', version: '1.0.0' },
     { capabilities: { tools: {} }, maxToolInputElements: 32 }
-  );
+  ) as McpServer & {waitUntilHeld(key: string, options?: {timeoutMs?: number}): Promise<void>; release(key: string): number; cancel(key: string): number};
 
   server.registerTool(
     'mark',
@@ -234,7 +234,7 @@ export function createRecorder({ receiptPath, generation } = {}) {
     }
   );
 
-  server.waitUntilHeld = (key, { timeoutMs = 5000 } = {}) => {
+  server.waitUntilHeld = (key: any, { timeoutMs = 5000 } = {}) => {
     if (typeof key !== 'string' || key.length === 0) {
       return Promise.reject(new TypeError('key must be a non-empty string'));
     }
@@ -245,7 +245,7 @@ export function createRecorder({ receiptPath, generation } = {}) {
       return Promise.reject(new Error('Recorder is closed'));
     }
 
-    return new Promise((resolve, reject) => {
+    return new Promise<void>((resolve, reject) => {
       let waiters = waitersByKey.get(key);
       if (!waiters) {
         waiters = new Set();
@@ -270,7 +270,7 @@ export function createRecorder({ receiptPath, generation } = {}) {
           cleanup();
           resolve();
         },
-        reject(err) {
+        reject(err: any) {
           cleanup();
           reject(err);
         },
@@ -288,8 +288,8 @@ export function createRecorder({ receiptPath, generation } = {}) {
     });
   };
 
-  server.release = (key) => resolveHeld(key, 'released');
-  server.cancel = (key) => resolveHeld(key, 'cancelled');
+  server.release = (key: any) => resolveHeld(key, 'released');
+  server.cancel = (key: any) => resolveHeld(key, 'cancelled');
 
   const previousOnClose = server.server.onclose;
   server.server.onclose = () => {
@@ -309,7 +309,7 @@ export function createRecorder({ receiptPath, generation } = {}) {
   return server;
 }
 
-function parseCliArgs(argv) {
+function parseCliArgs(argv: any) {
   let receiptPath;
   let generation;
 
@@ -349,7 +349,7 @@ async function runCli(argv = process.argv.slice(2)) {
   let parsed;
   try {
     parsed = parseCliArgs(argv);
-  } catch (error) {
+  } catch (error: any) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     process.exit(2);
   }

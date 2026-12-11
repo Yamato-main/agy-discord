@@ -1,14 +1,23 @@
+import type { Config } from './config.ts';
+import type { State } from './state.ts';
+import type { ClientConnection, McpServer, RequestPermissionRequest } from '@agentclientprotocol/sdk';
+import type { PermissionVerdict } from './permissions.ts';
+export interface NativeCallbacks { onText?: (text: string) => void; onPermission?: () => void; onLoss?: () => void; requestPermission?: (params: RequestPermissionRequest, signal?: AbortSignal) => PermissionVerdict | Promise<PermissionVerdict> }
 import { once } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import { client, ndJsonStream } from '@agentclientprotocol/sdk';
-import { OwnedProcess } from './processes.mjs';
-import { permissionResponse } from './permissions.mjs';
+import { OwnedProcess } from './processes.ts';
+import { permissionResponse } from './permissions.ts';
 
 export class Native {
-  constructor(config, state, callbacks = {}) {
+  declare config: Pick<Config, 'agy' | 'workspace'>; declare state: State; declare callbacks: NativeCallbacks;
+  declare process?: OwnedProcess; declare connection: ClientConnection; declare outgoing?: Promise<void>;
+  declare mcpServers: McpServer[]; declare sessionId?: string; declare turn?: Set<string>;
+  declare started?: boolean; declare prompting?: boolean; declare closing?: boolean; declare closePromise?: Promise<void>;
+  constructor(config: Pick<Config, 'agy' | 'workspace'>, state: State, callbacks: NativeCallbacks = {}) {
     this.config = config; this.state = state; this.callbacks = callbacks;
   }
-  async start(mcpServers = []) {
+  async start(mcpServers: McpServer[] = []) {
     this.mcpServers = mcpServers;
     try {
       this.process = new OwnedProcess(this.config.agy, ['acp', '--process-per-session'], this.config.workspace);
@@ -19,7 +28,7 @@ export class Native {
       this.process.track();
       const stream = new TransformStream();
       this.outgoing = stream.readable.pipeTo(Writable.toWeb(child.stdin)).catch(() => this.connection?.close());
-      this.connection = client({ name: 'agy-discord', version: '0.0.0' })
+      this.connection = client({ name: 'agy-discord', version: '0.0.0' } as Parameters<typeof client>[0])
         .onNotification('session/update', ({ params }) => {
           if (this.prompting && params.sessionId === this.sessionId &&
               params.update.sessionUpdate === 'agent_message_chunk' && params.update.content.type === 'text') {
@@ -27,7 +36,7 @@ export class Native {
           }
         })
         .onRequest('session/request_permission', ({ params, signal }) => this.permission(params, signal))
-        .connect(ndJsonStream(stream.writable, Readable.toWeb(child.stdout)));
+        .connect(ndJsonStream(stream.writable, Readable.toWeb(child.stdout) as unknown as Parameters<typeof ndJsonStream>[1]));
       this.connection.closed.then(() => { if (this.started && !this.closing) this.callbacks.onLoss?.(); });
       const init = await this.connection.agent.request('initialize', {
         protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'agy-discord', version: '0.0.0' },
@@ -37,7 +46,7 @@ export class Native {
       if (saved !== undefined) {
         if (!init.agentCapabilities?.sessionCapabilities?.resume) throw new Error('Agy does not advertise explicit session resume.');
         const resumed = await this.connection.agent.request('session/resume', { sessionId: saved, cwd: this.config.workspace, mcpServers });
-        if (resumed.sessionId !== saved) throw new Error('Agy returned a different native session ID.');
+        if ((resumed as typeof resumed & { sessionId?: string }).sessionId !== saved) throw new Error('Agy returned a different native session ID.');
         this.sessionId = saved;
       }
       this.started = true;
@@ -46,14 +55,14 @@ export class Native {
       throw new Error(this.state.sessionId !== undefined ? 'Could not resume the saved Agy conversation. Its ID was preserved; no replacement was created.' : 'Could not initialize Agy. Check the executable and sign in with the native CLI first.', { cause });
     }
   }
-  async permission(params, signal) {
+  async permission(params: RequestPermissionRequest, signal?: AbortSignal) {
     const turn = this.turn;
     const current = () => turn && this.turn === turn && this.started && !this.closing &&
       !signal?.aborted && params.sessionId === this.sessionId;
-    let decision = 'deny';
+    let decision: PermissionVerdict = 'deny';
     const callId = params.toolCall?.toolCallId;
-    if (current() && typeof callId === 'string' && callId && !turn.has(callId)) {
-      turn.add(callId);
+    if (current() && typeof callId === 'string' && callId && !turn!.has(callId)) {
+      turn!.add(callId);
       try { decision = await this.callbacks.requestPermission?.(params, signal) ?? 'deny'; }
       catch { /* Policy failures must reject the request. */ }
     }
@@ -65,7 +74,7 @@ export class Native {
     }
     return response;
   }
-  async prompt(text) {
+  async prompt(text: string) {
     if (!this.started || this.closing || this.prompting) throw new Error('Native conversation is unavailable or busy.');
     this.prompting = true;
     this.turn = new Set();

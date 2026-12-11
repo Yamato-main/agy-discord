@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { startHttpRecorder } from '../probes/http-recorder.mjs';
+import { startHttpRecorder } from '../probes/http-recorder.ts';
 
 test('HTTP recorder rejects unauthenticated calls and records authenticated effects once', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'agy-http-'));
@@ -19,8 +19,8 @@ test('HTTP recorder rejects unauthenticated calls and records authenticated effe
     await assert.rejects(readFile(receiptPath), {code:'ENOENT'});
     await client.connect(new StreamableHTTPClientTransport(new URL(server.url), {requestInit:{headers:{Authorization:`Bearer ${server.token}`}}}));
     const result = await client.callTool({name:'mark',arguments:{key:'HTTP_01'}});
-    assert.equal(result.structuredContent.generation, 'A');
-    const rows = (await readFile(receiptPath, 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal((result.structuredContent as {generation: string}).generation, 'A');
+    const rows = (await readFile(receiptPath, 'utf8')).trim().split('\n').map(JSON.parse as (text: string) => any);
     assert.equal(rows.length, 1);
     assert.equal(rows[0].key, 'HTTP_01');
     assert.equal(server.counts.unauthorized, 2);
