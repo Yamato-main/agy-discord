@@ -10,7 +10,8 @@
   "scripts": {
     "start": "node src/main.mjs",
     "test": "node --test test/*.test.mjs",
-    "probe:transport": "node probes/transport.mjs"
+    "probe:transport": "node probes/transport.mjs",
+    "probe:permissions": "node probes/permissions.mjs"
   },
   "dependencies": {
     "discord.js": "14.28.1",

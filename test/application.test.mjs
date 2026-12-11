@@ -22,6 +22,26 @@ class DiscordFixture extends EventEmitter {
     author: { id: '101', bot: false }, attachments: new Map(), channel: this.channel }; }
 }
 
+test('application allows routine owner callbacks and rejects protected paths across DM and guild turns', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'discord-app-policy-'));
+  const agy = join(root, 'agy.mjs');
+  writeFileSync(agy, `#!${process.execPath}\nimport ${JSON.stringify(new URL('./fixtures/conversation-agent.mjs', import.meta.url).href)};\n`, { mode: 0o700 });
+  const client = new DiscordFixture();
+  const app = await startApplication({ ownerId: '101', guildId: '700', workspace: root,
+    stateDir: join(root, 'state'), agy, token: 'synthetic-token' }, { discord: client, log: () => {} });
+  try {
+    await app.conversation.accept(client.message('901', 'PERMISSION'));
+    const guild = client.message('902', '<@303> PROTECTED_PERMISSION');
+    Object.assign(guild, { guildId: '700', mentions: { users: new Map([['303', {}]]) },
+      channel: { ...client.channel, type: 0 } });
+    await app.conversation.accept(guild);
+    assert.equal(client.deliveries.filter(d => d.content === 'Allowed once.').length, 1);
+    assert.ok(client.deliveries.some(d => d.content.includes('permission request was rejected')));
+    assert.equal(app.state.sessionId, 'fixture-original-session');
+    assert.equal(readFileSync(join(root, 'effects.ndjson'), 'utf8').trim().split('\n').length, 1);
+  } finally { await app.stop(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test('real client requests Message Content only for configured guild routing', async t => {
   const root = mkdtempSync(join(tmpdir(), 'discord-intents-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

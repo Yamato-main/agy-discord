@@ -7,8 +7,8 @@ export function isOwnerDM(message, ownerId) {
 }
 
 export class Conversation {
-  constructor({ ownerId, guildId, botId, state, native, onFatal = () => {} }) {
-    Object.assign(this, { ownerId, guildId, botId, state, native, onFatal });
+  constructor({ ownerId, guildId, botId, state, native, permissionPolicy = () => 'deny', onFatal = () => {} }) {
+    Object.assign(this, { ownerId, guildId, botId, state, native, permissionPolicy, onFatal });
     this.tail = Promise.resolve();
   }
   accept(message) {
@@ -86,6 +86,7 @@ export class Conversation {
     } finally { this.active = undefined; }
   }
   onText(text) { this.active?.output.append(text); }
+  requestPermission(params) { return !this.stopped && this.active ? this.permissionPolicy(params) : 'deny'; }
   onPermission() { if (this.active) this.active.permissionDenied = true; }
   stop() { this.stopped = true; }
   idle() { return this.tail; }

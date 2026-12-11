@@ -49,6 +49,91 @@ test('restart explicitly resumes the saved native ID and recalls a prior fact', 
   assert.equal(methods.filter(m => m === 'session/resume').length, 1);
 });
 
+test('ACP application decisions select one-shot options and report only rejections', async t => {
+  const f = fixture(t), output = [], requests = [];
+  let denied = 0;
+  const native = new Native(f.config, f.state, {
+    onText: text => output.push(text), onPermission: () => denied++,
+    requestPermission: params => { requests.push(params); return requests.length === 1 ? 'allow' : 'deny'; },
+  });
+  try { await native.start(); await native.prompt('PERMISSION'); await native.prompt('PERMISSION'); }
+  finally { await native.close(); }
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].toolCall.rawInput.CommandLine, 'echo synthetic');
+  assert.deepEqual(output, ['Allowed once.', 'Denied and unblocked.']);
+  assert.equal(denied, 1);
+  assert.equal(readFileSync(join(f.root, 'effects.ndjson'), 'utf8').trim().split('\n').length, 1);
+  assert.equal(native.remainingProcesses, 0);
+});
+
+test('a failed application permission callback rejects without wedging the native turn', async t => {
+  const f = fixture(t), output = [];
+  const native = new Native(f.config, f.state, { onText: text => output.push(text),
+    requestPermission: () => { throw new Error('synthetic policy failure'); } });
+  try { await native.start(); await native.prompt('PERMISSION'); await native.prompt('after denial'); }
+  finally { await native.close(); }
+  assert.deepEqual(output, ['Denied and unblocked.', 'reply 1']);
+});
+
+test('foreign-session permissions never reach application policy', async t => {
+  const f = fixture(t), output = [];
+  let evaluated = 0;
+  const native = new Native(f.config, f.state, { onText: text => output.push(text),
+    requestPermission: () => { evaluated++; return 'allow'; } });
+  try { await native.start(); await native.prompt('WRONG_SESSION_PERMISSION'); }
+  finally { await native.close(); }
+  assert.equal(evaluated, 0);
+  assert.deepEqual(output, ['Denied and unblocked.']);
+});
+
+test('shutdown invalidates an in-flight application permission decision', async t => {
+  const f = fixture(t), entered = Promise.withResolvers(), decision = Promise.withResolvers();
+  const native = new Native(f.config, f.state, { requestPermission: () => {
+    entered.resolve(); return decision.promise;
+  } });
+  await native.start();
+  const prompt = assert.rejects(native.prompt('PERMISSION'));
+  await entered.promise;
+  const closing = native.close();
+  decision.resolve('allow');
+  await closing; await prompt;
+  assert.equal(native.remainingProcesses, 0);
+  assert.throws(() => readFileSync(join(f.root, 'effects.ndjson')), { code: 'ENOENT' });
+});
+
+test('repeated tool-call permissions cannot authorize a second effect', async t => {
+  const f = fixture(t);
+  let evaluated = 0;
+  const native = new Native(f.config, f.state, { requestPermission: () => { evaluated++; return 'allow'; } });
+  try { await native.start(); await native.prompt('REPEAT_PERMISSION'); }
+  finally { await native.close(); }
+  assert.equal(evaluated, 1);
+  assert.equal(readFileSync(join(f.root, 'effects.ndjson'), 'utf8').trim().split('\n').length, 1);
+});
+
+test('a cancelled permission callback cannot accept a late allow decision', async t => {
+  const f = fixture(t);
+  const native = new Native(f.config, f.state, { requestPermission: (_, signal) => new Promise(resolve => {
+    if (signal.aborted) resolve('allow');
+    else signal.addEventListener('abort', () => resolve('allow'), { once: true });
+  }) });
+  try { await native.start(); await native.prompt('CANCEL_PERMISSION'); }
+  finally { await native.close(); }
+  assert.throws(() => readFileSync(join(f.root, 'effects.ndjson')), { code: 'ENOENT' });
+});
+
+test('permissions after end_turn stay rejected without invoking application policy', async t => {
+  const f = fixture(t);
+  let evaluated = 0;
+  const native = new Native(f.config, f.state, { requestPermission: () => { evaluated++; return 'allow'; } });
+  try {
+    await native.start(); await native.prompt('warm up');
+    await native.connection.agent.request('session/set_mode', { sessionId: native.sessionId, modeId: 'default' });
+  } finally { await native.close(); }
+  assert.equal(evaluated, 0);
+  assert.throws(() => readFileSync(join(f.root, 'effects.ndjson')), { code: 'ENOENT' });
+});
+
 test('a resume error preserves the saved ID and never falls back to session/new', async t => {
   const f = fixture(t); f.state.saveSession('unavailable');
   const native = new Native(f.config, f.state);

@@ -14,6 +14,7 @@ test('configuration validates local paths and reads an owner-only token file', t
     DISCORD_TOKEN_FILE: tokenFile, AGY_DISCORD_STATE_DIR: join(dir, 'state') };
   const config = loadConfig(env);
   assert.equal(config.token, 'synthetic-token');
+  assert.equal(config.tokenFile, realpathSync(tokenFile));
   assert.equal(config.ownerId, '101');
   assert.equal(config.workspace, realpathSync(dir));
   for (const change of [{ DISCORD_OWNER_ID: 'someone' }, { AGY_WORKSPACE: 'relative' },

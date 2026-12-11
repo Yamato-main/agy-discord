@@ -7,6 +7,7 @@ import { State } from './state.mjs';
 import { Native } from './native.mjs';
 import { Conversation } from './conversation.mjs';
 import { messageOptions } from './output.mjs';
+import { createPermissionPolicy } from './permissions.mjs';
 
 export async function startApplication(config, { discord, log = text => console.error(text) } = {}) {
   const state = new State(config);
@@ -64,9 +65,11 @@ export async function startApplication(config, { discord, log = text => console.
     stage = 'Agy startup';
     native = new Native(config, state, {
       onText: text => conversation?.onText(text), onPermission: () => conversation?.onPermission(),
+      requestPermission: params => conversation?.requestPermission(params) ?? 'deny',
       onLoss: () => { void stop('Agy connection lost. Submitted input has an uncertain outcome and will not be retried.', true); },
     });
     conversation = new Conversation({ ownerId: config.ownerId, guildId: config.guildId, botId: bot.user.id, state, native,
+      permissionPolicy: createPermissionPolicy(config),
       onFatal: () => { void stop('Conversation stopped after an uncertain submission or delivery failure. Restart to resume the saved session.', true); } });
     await native.start();
     if (stopping) throw new Error('Startup interrupted.');
@@ -76,7 +79,7 @@ export async function startApplication(config, { discord, log = text => console.
     }
     if (stopping) throw new Error('Startup interrupted.');
     stage = 'owner DM ready notice';
-    if (!await notice(`Ready for owner text DMs. ${state.sessionId ? 'Resumed the saved Agy conversation.' : 'A new Agy conversation will be created on first use.'} Permission requests are rejected; native Agy retains its normal host access.`)) {
+    if (!await notice(`Ready for owner text DMs. ${state.sessionId ? 'Resumed the saved Agy conversation.' : 'A new Agy conversation will be created on first use.'} Routine owner tool requests are approved once; protected paths and unavailable Discord actions are rejected. Native Agy retains its normal host access.`)) {
       throw new Error('Owner DM delivery failed.');
     }
     if (stopping) throw new Error('Startup interrupted.');

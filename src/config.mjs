@@ -27,8 +27,10 @@ export function loadConfig(env = process.env) {
     throw new Error('Supply exactly one of DISCORD_TOKEN_FILE or DISCORD_TOKEN locally.');
   }
   let token = env.DISCORD_TOKEN;
+  let tokenFile;
   if (env.DISCORD_TOKEN_FILE) {
     const path = localPath('DISCORD_TOKEN_FILE', 'file');
+    tokenFile = path;
     if (statSync(path).mode & 0o077) throw new Error('DISCORD_TOKEN_FILE must be owner-only (chmod 600).');
     try { token = readFileSync(path, 'utf8').trim(); }
     catch { throw new Error('DISCORD_TOKEN_FILE could not be read.'); }
@@ -36,5 +38,5 @@ export function loadConfig(env = process.env) {
   if (!token || token.length > 512 || /\s/.test(token)) throw new Error('The local Discord token must be nonempty and contain no whitespace.');
   const stateDir = env.AGY_DISCORD_STATE_DIR ?? join(homedir(), '.local', 'state', 'agy-discord');
   if (!isAbsolute(stateDir)) throw new Error('AGY_DISCORD_STATE_DIR must be an absolute path.');
-  return { ownerId, guildId, workspace, agy, stateDir, token };
+  return { ownerId, guildId, workspace, agy, stateDir, token, tokenFile };
 }

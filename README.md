@@ -4,7 +4,7 @@ A Discord interface for an existing Antigravity (Agy) CLI agent.
 
 The intended scope is a thin adapter for one owner's direct messages and one
 private server, sharing a native Agy conversation. Agy remains responsible for
-reasoning, tools, background work, memory, and permissions.
+reasoning, tools, background work, and memory.
 
 **Status: owner text DMs are connected to live Discord.** Owner text DMs use one warm native ACP
 connection. The application creates a conversation on first use, saves its exact
@@ -32,13 +32,22 @@ cadence, with an immediate first send and final flush. Long replies split into
 messages of at most 2,000 UTF-16 units, preserving surrogate pairs and closing
 and reopening code fences. All sends and edits disable generated mentions.
 
-Every ACP permission callback is immediately rejected, and the reply reports
-that the requested operation could not proceed. This does **not** disable all
-native tools, sandbox Agy, or restore terminal Deny behavior: Agy 1.5.25 failed
-native permission qualification over ACP. Tools that do not request permission
-may still run with Agy's normal host access. No bridge Discord MCP tools are
-exposed. Native reasoning, tools, memory, persona and configured customizations
-remain Agy's responsibility.
+During an admitted owner turn, ACP permission callbacks use application policy
+and select only the offered one-shot option IDs. Routine requests are approved;
+direct references to the bridge's state, token source, environment files and
+credential paths (`.ssh`, `.gnupg`, `.aws`) are rejected. Native access to
+`~/.gemini` remains available. File sending, kicks and emoji creation remain
+unavailable until their disclosure and exact-target approval handlers exist.
+Missing options, policy errors, repeated tool-call IDs, cancelled callbacks and
+requests outside the active session/turn cannot grant approval. Rejections are
+reported in the originating reply.
+
+This policy is a best-effort safety rail, **not a sandbox**: computed paths and
+general-purpose interpreters can evade command inspection, and tools that do
+not request permission retain Agy's normal host access. Agy 1.5.25 failed native
+terminal-rule qualification over ACP; application decisions do not restore
+those rules. No bridge Discord MCP tools are exposed. Native reasoning, tools,
+memory, persona and configured customizations remain Agy's responsibility.
 
 ## Run the owner-DM application
 
@@ -121,10 +130,10 @@ effect because the native child environment is filtered. Other Agy sessions and
 global customization settings remain unchanged. Qualify shutdown with the
 customizations enabled in your deployment.
 
-Participant routing, attachments/files, proactive completion, moderation, scheduling,
+Participant routing, attachments/files, post-turn proactive completion, moderation, scheduling,
 service installation and broader native qualification remain deferred. Text
 notifications outside an active prompt are not published. There is no recurring
-scheduler, transcript reconstruction or replacement permission engine.
+scheduler or transcript reconstruction.
 
 ## Development
 
@@ -140,6 +149,24 @@ connect to Discord. The lifecycle tests start harmless fixture processes and
 require permission to inspect host PIDs with `ps`. They cover authorization,
 deduplication, serialization, routing, session resume/failure, permission denial,
 stream splitting, credential filtering and descendant cleanup.
+
+## Native permission check
+
+On a signed-in Agy installation, run:
+
+```sh
+npm run probe:permissions -- --agy /absolute/path/to/agy --output /absolute/path/outside-checkout/new-run
+```
+
+The output directory must be new, with an existing parent. This check uses fresh
+SQLite state and a native test session, harmless host file markers, and the
+private-socket MCP recorder. It verifies allowed and rejected effects plus a
+synthetic completion DM during an active turn. It disables TokenEconomizer only
+for the captured test process, without changing global settings. It never connects
+to Discord, modifies native permission settings or retries a prompt. Evidence
+and process-cleanup results stay outside the checkout. These checks passed on
+Agy 1.5.25; they do not establish real Discord delivery, owner approval buttons
+or autonomous activity after `end_turn`.
 
 ## Live transport check
 
